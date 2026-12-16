@@ -1,0 +1,414 @@
+using System;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using JjokPin.Core;
+
+namespace JjokPin
+{
+    sealed class NoteForm : Form
+    {
+        readonly TrayApp app;
+        public Note Note { get; }
+        readonly NoteEditor box;
+        readonly PassThroughPanel header, body;
+        readonly GlyphButton pin, more, close;
+        string family;
+        ContextMenuStrip palette;
+        Font titleFont;
+        readonly float scale;
+        readonly Font headerFont = new Font("Malgun Gothic", 9f);
+        readonly ContextMenuStrip menu = new ContextMenuStrip();
+        readonly Timer saveTimer = new Timer { Interval = 1000 };
+        bool ready, discarded, dirty;
+        Font font;
+
+        public NoteForm(TrayApp app, Note note)
+        {
+            this.app = app;
+            Note = note;
+            var meta = note.Meta;
+
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
+            SuspendLayout();
+            AutoScaleMode = AutoScaleMode.None; // 크기는 아래에서 배율을 곱해 직접 정한다
+            FormBorderStyle = FormBorderStyle.None;
+            MaximizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            MinimumSize = new Size(Px(NoteMeta.MinWidth), Px(NoteMeta.MinHeight)); // 단추도 배율만큼 커진다
+            Icon = app.AppIcon;
+
+            box = new NoteEditor { Dock = DockStyle.Fill, Text = note.Text.Replace("\r\n", "\n") };
+            header = new PassThroughPanel { Dock = DockStyle.Top, Height = Px(40) };
+            body = new PassThroughPanel { Dock = DockStyle.Fill, Padding = new Padding(Px(21), Px(16), Px(10), Px(8)) };
+            var tips = new ToolTip();
+            GlyphButton AddButton(Glyph glyph, string tip, Action click)
+            {
+                var b = new GlyphButton(glyph, tip) { Size = new Size(Px(30), Px(28)) };
+                b.Click += (s, e) => { click(); if (!IsDisposed && Visible) box.Focus(); };
+                tips.SetToolTip(b, tip);
+                header.Controls.Add(b);
+                return b;
+            }
+            pin = AddButton(Glyph.Pin, "항상 위에 고정", () => SetTopMost(!Note.Meta.TopMost));
+            more = AddButton(Glyph.More, "메뉴 (F10): 새 메모, 고정, 색, 투명도, 글자 크기, 삭제", ShowMenu);
+            close = AddButton(Glyph.Close, "숨기기 (삭제하지 않음)", HideNote);
+            header.Resize += (s, e) => PlaceButtons();
+            header.Paint += (s, e) =>
+            {
+                var left = Px(16);
+                if (header.Tag is Color dot) // 어두운 테마: 바탕이 같으므로 작은 점으로 메모 색을 알린다
+                {
+                    e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    var circle = new Rectangle(left, (header.Height - Px(9)) / 2, Px(9), Px(9));
+                    using (var brush = new SolidBrush(dot)) e.Graphics.FillEllipse(brush, circle);
+                    using (var edge = new Pen(Theme.Rgb(0x1E2A44), Px(1))) e.Graphics.DrawEllipse(edge, circle);
+                    left += Px(15);
+                }
+                TextRenderer.DrawText(e.Graphics, "쪽핀 · " + Math.Round(Note.Meta.Opacity * 100) + "%", headerFont,
+                    new Rectangle(left, 0, Math.Max(0, pin.Left - left), header.Height - 1), pin.Soft,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            };
+
+            header.Paint += (s, e) =>
+            {
+                using (var line = new Pen(Color.FromArgb(23, 0x39, 0x44, 0x54))) e.Graphics.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
+            };
+
+            body.Controls.Add(box);
+            Controls.Add(body);
+            Controls.Add(header);
+            BuildMenu();
+
+            // 화면 배율 적용을 먼저 끝낸 뒤 저장된 크기(실제 픽셀)를 넣어야 켤 때마다 커지지 않는다
+            ResumeLayout(false);
+            PerformLayout();
+            PlaceButtons();
+            var fit = FitToScreens(meta);
+            Bounds = new Rectangle(fit.X, fit.Y, fit.Width, fit.Height);
+            ApplyLook();
+            UpdateTitle();
+
+            saveTimer.Tick += (s, e) => Save();
+            box.TextChanged += (s, e) =>
+            {
+                var text = box.Text.Replace('\v', '\n').Replace("\n", "\r\n");
+                if (text == Note.Text) return;
+                Note.Text = text; Note.Modified = DateTime.Now; UpdateTitle(); Touch();
+            };
+            box.MouseWheel += OnWheel;
+            ResizeEnd += (s, e) => { RememberBounds(); Touch(); };
+            Move += (s, e) => { if (ready) { RememberBounds(); Touch(); } };
+            SizeChanged += (s, e) => { if (ready) { RememberBounds(); Touch(); } };
+            Deactivate += (s, e) => { if (dirty) Save(); };
+            Shown += (s, e) => ready = true;
+        }
+
+        int Px(int value) => (int)Math.Round(value * scale);
+
+        void PlaceButtons()
+        {
+            var right = 21; // 단추 가운데가 오른쪽 끝에서 떨어진 거리(100% 기준 픽셀)
+            foreach (var b in new[] { close, more, pin })
+            {
+                b.Location = new Point(header.Width - Px(right) - b.Width / 2, Px(6));
+                right += 35;
+            }
+        }
+
+        void ShowMenu()
+        {
+            // 보통 메모는 오른쪽에 77px 만 겹치고, 600px 이상 큰 메모에서는 안쪽에 더 들어온다
+            var at = Width >= Px(600) ? new Point(Width - Px(186), Px(59)) : new Point(Width - Px(77), Px(50));
+            menu.Show(this, at);
+        }
+
+        // 위쪽 바를 오른쪽 클릭하면 색 견본만 바로 연다
+        void ShowPalette() => palette.Show(this, new Point(Width - Px(194), Px(47)));
+
+        // 단추는 Tab 으로 갈 수 없으므로 메뉴는 F10 으로도 연다(Tab 은 글에 쓴다)
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData != Keys.F10) return base.ProcessCmdKey(ref msg, keyData);
+            ShowMenu();
+            if (menu.Items.Count > 0) menu.Items[0].Select();
+            return true;
+        }
+
+        // 테두리 없는 창의 그림자
+        protected override CreateParams CreateParams
+        {
+            get { var p = base.CreateParams; p.ClassStyle |= 0x20000; return p; }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Shapes.Round(this, Px(8));
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (IsHandleCreated) Shapes.Round(this, Px(8));
+        }
+
+        // 테두리가 없으므로 끌어 옮기기(위쪽 바)와 크기 바꾸기(가장자리)를 직접 알려 준다
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0xA3) return; // 위쪽 바를 두 번 눌러도 최대화하지 않는다
+            if (m.Msg == 0xA4) return; // 위쪽 바 오른쪽 단추: 창 시스템 메뉴 대신 색 견본
+            if (m.Msg == 0xA5) { BeginInvoke((Action)ShowPalette); return; }
+            base.WndProc(ref m);
+            if (m.Msg != 0x84 || header == null) return;
+            var raw = unchecked((int)m.LParam.ToInt64());
+            var p = PointToClient(new Point((short)(raw & 0xFFFF), (short)(raw >> 16)));
+            var grip = Px(5);
+            int col = p.X < grip ? 0 : p.X >= ClientSize.Width - grip ? 2 : 1;
+            int row = p.Y < grip ? 0 : p.Y >= ClientSize.Height - grip ? 2 : 1;
+            var hit = new[,] { { 13, 12, 14 }, { 10, 0, 11 }, { 16, 15, 17 } }[row, col];
+            if (hit == 0) hit = p.Y < header.Height ? 2 : 1; // HTCAPTION : HTCLIENT
+            m.Result = (IntPtr)hit;
+        }
+
+        static Box FitToScreens(NoteMeta m)
+        {
+            var areas = Screen.AllScreens.OrderByDescending(s => s.Primary)
+                .Select(s => new Box(s.WorkingArea.X, s.WorkingArea.Y, s.WorkingArea.Width, s.WorkingArea.Height)).ToList();
+            var p = areas[0];
+            var x = m.X == int.MinValue ? p.X + 80 : m.X;
+            var y = m.Y == int.MinValue ? p.Y + 80 : m.Y;
+            return Geometry.Fit(new Box(x, y, m.Width, m.Height), areas);
+        }
+
+        void RememberBounds()
+        {
+            if (WindowState != FormWindowState.Normal) return;
+            Note.Meta.X = Left; Note.Meta.Y = Top; Note.Meta.Width = Width; Note.Meta.Height = Height;
+        }
+
+        void Touch()
+        {
+            dirty = true;
+            saveTimer.Stop();
+            saveTimer.Interval = 1000;
+            saveTimer.Start();
+        }
+
+        public bool Save()
+        {
+            if (discarded) return true;
+            saveTimer.Stop();
+            saveTimer.Interval = 1000;
+            dirty = !app.Save(Note);
+            if (dirty)
+            {
+                // 잠긴 파일·빠진 USB 처럼 잠깐의 문제일 수 있으니 5초 뒤 다시 저장한다
+                saveTimer.Interval = 5000;
+                saveTimer.Start();
+            }
+            return !dirty;
+        }
+
+        void UpdateTitle()
+        {
+            var line = Note.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+            Text = string.IsNullOrEmpty(line) ? "쪽핀" : line.Length > 30 ? line.Substring(0, 30) : line;
+        }
+
+        public void ApplyLook()
+        {
+            var color = Note.Meta.Color;
+            var high = SystemInformation.HighContrast;
+            var back = high ? SystemColors.Window : Theme.Rgb(Theme.Dark ? Theme.P.DarkBody : Palette.NoteBody[color]);
+            var bar = high ? SystemColors.Control : Theme.Rgb(Theme.Dark ? Theme.P.DarkBar : Palette.NoteBar[color]);
+            var ink = high ? SystemColors.ControlText : Theme.Rgb(Theme.P.Text);
+            var soft = high ? SystemColors.ControlText : Theme.Rgb(Theme.P.BarText);
+            BackColor = body.BackColor = box.BackColor = back;
+            box.ForeColor = high ? SystemColors.WindowText : Theme.Rgb(Theme.P.Text);
+            header.BackColor = bar;
+            // 어두운 테마에서는 바탕이 같으므로 위쪽 줄로 메모 색을 알아볼 수 있게 한다
+            header.Tag = Theme.Dark && !high ? (object)Theme.Rgb(Palette.NoteBody[color]) : null;
+            if (font == null || font.Size != Note.Meta.FontSize || family != app.FontFamily)
+            {
+                var old = font;
+                var oldTitle = titleFont;
+                family = app.FontFamily;
+                font = Fonts.Make(family, Note.Meta.FontSize, false);
+                titleFont = Fonts.Make(family, Note.Meta.FontSize * 20f / 17f, true);
+                box.SetFonts(font, titleFont, Px((int)Math.Round(Note.Meta.FontSize * 29f / 12.75f)));
+                old?.Dispose();
+                oldTitle?.Dispose();
+            }
+            else box.Recolor();
+            Opacity = Note.Meta.Opacity;
+            TopMost = Note.Meta.TopMost;
+            pin.Active = Note.Meta.TopMost;
+            pin.AccessibleName = Note.Meta.TopMost ? "항상 위 고정 해제" : "항상 위에 고정";
+            foreach (var b in new[] { pin, more, close }) { b.Ink = ink; b.Soft = soft; b.Invalidate(); }
+            Theme.ScrollBars(box);
+            header.Invalidate();
+        }
+
+        void SetTopMost(bool on) { Note.Meta.TopMost = on; ApplyLook(); Touch(); }
+
+        void SetFont(float size)
+        {
+            Note.Meta.FontSize = Math.Max(NoteMeta.MinFont, Math.Min(NoteMeta.MaxFont, size));
+            ApplyLook();
+            Touch();
+        }
+
+        void OnWheel(object sender, MouseEventArgs e)
+        {
+            if ((ModifierKeys & Keys.Control) == 0 || e.Delta == 0) return;
+            ((HandledMouseEventArgs)e).Handled = true;
+            SetFont(Note.Meta.FontSize + Math.Sign(e.Delta));
+        }
+
+        void BuildMenu()
+        {
+            var colorName = new MenuValue();
+            var colors = Menus.Item("색");
+            colors.Tag = colorName;
+            FillColors((ToolStripDropDownMenu)colors.DropDown);
+            palette = new ContextMenuStrip(); // 위쪽 바 오른쪽 클릭으로 바로 여는 같은 견본
+            FillColors(palette);
+
+            // 하위 메뉴: 주 메뉴 오른쪽에 살짝 겹치고 위에서 50px 아래
+            var percent = new MenuValue();
+            var opacity = new PlacedMenuItem("투명도", () => new Point(menu.Right - Px(5), menu.Top + Px(50))) { Tag = percent };
+            var levels = new[] { 100, 90, 80, 70, 60, 50, 40 };
+            var radios = new ToolStripMenuItem[levels.Length];
+            for (var i = 0; i < levels.Length; i++)
+            {
+                var value = levels[i] / 100.0;
+                radios[i] = Menus.Item(levels[i] + "%", (s, e) => { Note.Meta.Opacity = value; ApplyLook(); Touch(); });
+                radios[i].Font = Menus.Small;
+                radios[i].ImageScaling = ToolStripItemImageScaling.None;
+                opacity.DropDownItems.Add(radios[i]);
+            }
+            Menus.Style((ToolStripDropDownMenu)opacity.DropDown, Px(218), Px(28), images: true, new MenuLayout { Text = 35, Image = 12, Highlight = 6 });
+            opacity.DropDownOpening += (s, e) =>
+            {
+                for (var i = 0; i < levels.Length; i++)
+                {
+                    var on = levels[i] == (int)Math.Round(Note.Meta.Opacity * 100);
+                    SetImage(radios[i], Theme.Radio(Px(12), on));
+                    radios[i].Tag = on ? "checked" : null;
+                    radios[i].AccessibleName = levels[i] + "%" + (on ? " (선택됨)" : "");
+                }
+            };
+
+            var top = Menus.Item("항상 위에 고정", (s, e) => SetTopMost(!Note.Meta.TopMost));
+            var delete = Menus.Item("삭제", (s, e) =>
+            {
+                if (Note.Text.Trim().Length == 0 ||
+                    MessageBox.Show(this, "이 메모를 삭제할까요?\n데이터 폴더의 trash 에 남습니다.", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    BeginInvoke((Action)(() => app.Delete(this))); // 메뉴가 닫힌 뒤에 창을 없앤다
+            });
+
+            menu.Items.AddRange(new ToolStripItem[]
+            {
+                Menus.Item("새 메모", (s, e) => app.NewNote()), new ToolStripSeparator(),
+                colors, opacity, new ToolStripSeparator(),
+                Menus.Item("글자 크게 (Ctrl+휠)", (s, e) => SetFont(Note.Meta.FontSize + 1)),
+                Menus.Item("글자 작게", (s, e) => SetFont(Note.Meta.FontSize - 1)),
+                top, new ToolStripSeparator(), delete,
+            });
+            Menus.Style(menu, Px(243), Px(30), images: false, new MenuLayout { Text = 25, Mark = 225, Value = 206, Highlight = 6, Line = 12, Separator = 1 });
+            menu.Opening += (s, e) =>
+            {
+                colorName.Text = Palette.ColorNames[Note.Meta.Color];
+                percent.Text = Math.Round(Note.Meta.Opacity * 100) + "%";
+                colors.AccessibleName = "색, " + colorName.Text;
+                opacity.AccessibleName = "투명도, " + percent.Text;
+                top.ShortcutKeyDisplayString = Note.Meta.TopMost ? "✓" : null;
+                top.AccessibleName = Note.Meta.TopMost ? "항상 위에 고정 (켜짐)" : "항상 위에 고정";
+            };
+
+            var edit = new ContextMenuStrip();
+            edit.Items.AddRange(new ToolStripItem[]
+            {
+                Menus.Item("잘라내기", (s, e) => box.Cut()), Menus.Item("복사", (s, e) => box.Copy()),
+                Menus.Item("붙여넣기", (s, e) => box.PastePlain()), Menus.Item("모두 선택", (s, e) => box.SelectAll()),
+            });
+            Menus.Style(edit, Px(160), Px(28), images: false, new MenuLayout { Text = 22 });
+            box.ContextMenuStrip = edit;
+        }
+
+        void FillColors(ToolStripDropDownMenu list)
+        {
+            list.Items.Add(Menus.Heading("색"));
+            var swatches = new ToolStripMenuItem[Palette.ColorNames.Length];
+            for (var i = 0; i < swatches.Length; i++)
+            {
+                var index = i;
+                swatches[i] = Menus.Item(Palette.ColorNames[i], (s, e) => { Note.Meta.Color = index; ApplyLook(); Touch(); });
+                swatches[i].ImageScaling = ToolStripItemImageScaling.None;
+                list.Items.Add(swatches[i]);
+            }
+            Menus.Style(list, Px(178), Px(31), images: true, new MenuLayout { Text = 50, Heading = 16, Image = 15 });
+            list.ImageScalingSize = new Size(Px(25), Px(19));
+            list.Opening += (s, e) =>
+            {
+                for (var i = 0; i < swatches.Length; i++)
+                {
+                    SetImage(swatches[i], Theme.Swatch(Px(25), Px(19), Palette.NoteBody[i], i == Note.Meta.Color));
+                    swatches[i].AccessibleName = Palette.ColorNames[i] + (i == Note.Meta.Color ? " (선택됨)" : "");
+                }
+            };
+        }
+
+        static void SetImage(ToolStripItem item, Image image)
+        {
+            var old = item.Image;
+            item.Image = image;
+            old?.Dispose();
+        }
+
+        public void BringUp()
+        {
+            if (Note.Meta.Hidden) { Note.Meta.Hidden = false; Touch(); }
+            var fit = FitToScreens(Note.Meta);
+            Bounds = new Rectangle(fit.X, fit.Y, fit.Width, fit.Height);
+            Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
+            box.Focus();
+        }
+
+        public void HideNote()
+        {
+            Note.Meta.Hidden = true;
+            Hide();
+            Save();
+        }
+
+        /// <summary>삭제했거나 프로그램을 끝낼 때: 더 저장하지 않고 닫는다.</summary>
+        public void Discard()
+        {
+            discarded = true;
+            saveTimer.Dispose();
+            menu.Dispose();
+            palette.Dispose();
+            Close();
+            Dispose();
+            font?.Dispose();
+            titleFont?.Dispose();
+            headerFont.Dispose();
+        }
+
+        // 닫기(X)와 외부의 닫기 요청은 삭제가 아니라 숨김. 윈도우 종료 때만 저장하고 닫히게 둔다
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!discarded)
+            {
+                if (e.CloseReason == CloseReason.WindowsShutDown) Save();
+                else { e.Cancel = true; HideNote(); }
+            }
+            base.OnFormClosing(e);
+        }
+    }
+}

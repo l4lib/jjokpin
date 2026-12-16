@@ -1,0 +1,202 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using JjokPin.Core;
+
+namespace JjokPin
+{
+    /// <summary>노트 목록. 누르거나 Enter 를 치면 그 메모가 앞으로 온다.</summary>
+    sealed class ListForm : CardForm
+    {
+        sealed class Row
+        {
+            public NoteForm Form;
+            public Note Note => Form.Note;
+            // 화면 낭독기가 읽는 이름
+            public override string ToString() => NoteList.Title(Note.Text) + ", " + Palette.ColorNames[Note.Meta.Color] + (Note.Meta.Hidden ? ", 숨김" : "");
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hWnd, string app, string id);
+
+        readonly Func<IEnumerable<NoteForm>> notes;
+        readonly TextBox search;
+        readonly RoundCheck hidden;
+        readonly ListBox list;
+        readonly Label empty;
+        readonly Font heading = new Font("Malgun Gothic", 16.5f, FontStyle.Bold);
+        readonly Font strong = new Font("Malgun Gothic", 10.5f, FontStyle.Bold);
+        readonly Font name = new Font("Malgun Gothic", 12f, FontStyle.Bold);
+        readonly Font small = new Font("Malgun Gothic", 9f);
+        readonly Font tiny = new Font("Malgun Gothic", 8.25f);
+
+        // 화면이 좁으면 오른쪽 칸과 체크 상자를 오른쪽 끝에 맞춰 당긴다
+        int Narrow => Math.Max(0, Px(940) - ClientSize.Width);
+
+        public ListForm(Func<IEnumerable<NoteForm>> notes) : base("쪽핀 노트 목록", 940, 610)
+        {
+            this.notes = notes;
+            var w = ClientSize.Width;
+            var h = ClientSize.Height;
+            search = new TextBox { BorderStyle = BorderStyle.None, Font = small, BackColor = BackColor, ForeColor = Ink, AccessibleName = "제목이나 내용 검색" };
+            search.Location = new Point(Px(80), Px(97) + (Px(44) - search.PreferredHeight) / 2);
+            search.Width = Px(444) - Narrow;
+            search.HandleCreated += (s, e) => SendMessage(search.Handle, 0x1501, (IntPtr)1, "제목이나 내용 검색"); // EM_SETCUEBANNER
+            hidden = new RoundCheck { Text = "숨긴 메모 포함", Checked = true, Font = small, Location = new Point(w - Px(166), Px(110)), Size = new Size(Px(126), Px(18)), TextAt = Px(24) };
+            hidden.BackColor = Theme.Rgb(Theme.P.SurfaceHover);
+            list = new ListBox
+            {
+                DrawMode = DrawMode.OwnerDrawVariable, BorderStyle = BorderStyle.None, IntegralHeight = false,
+                BackColor = BackColor, ForeColor = Ink, Location = new Point(Px(36), Px(198)), // 스크롤 막대는 오른쪽 여백에 둔다(생겨도 열이 안 밀리게)
+                Size = new Size(w - Px(72) + SystemInformation.VerticalScrollBarWidth, h - Px(198) - Px(88)),
+                AccessibleName = "메모 목록",
+            };
+            empty = new Label { Font = small, ForeColor = Muted, TextAlign = ContentAlignment.MiddleCenter, Location = list.Location, Size = list.Size, Visible = false };
+            Controls.AddRange(new Control[] { search, hidden, empty, list });
+            var close = MakeButton("닫기", DialogResult.Cancel, w - Px(118), h - Px(65), 82, Theme.P.Button, Theme.P.Text);
+            close.Click += (s, e) => Close();
+            CancelButton = close;
+
+            search.TextChanged += (s, e) => Reload();
+            hidden.CheckedChanged += (s, e) => Reload();
+            // 행 간격: 첫 행 75px, 그 아래는 82px
+            list.MeasureItem += (s, e) => e.ItemHeight = Px(e.Index == 0 ? 75 : 82);
+            list.DrawItem += DrawRow;
+            if (Theme.Dark) list.HandleCreated += (s, e) => SetWindowTheme(list.Handle, "DarkMode_Explorer", null);
+            list.MouseUp += (s, e) =>
+            {
+                var at = list.IndexFromPoint(e.Location);
+                if (e.Button == MouseButtons.Left && at >= 0 && list.GetItemRectangle(at).Contains(e.Location)) Raise(at);
+            };
+            KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter && (list.Focused || search.Focused) && list.Items.Count > 0)
+                {
+                    e.SuppressKeyPress = true;
+                    Raise(Math.Max(0, list.SelectedIndex));
+                }
+                else if (e.KeyCode == Keys.Down && search.Focused && list.Items.Count > 0) { e.SuppressKeyPress = true; list.Focus(); list.SelectedIndex = 0; }
+            };
+            Activated += (s, e) => Reload();
+            Reload();
+            ActiveControl = search;
+        }
+
+        void Raise(int index)
+        {
+            var row = (Row)list.Items[index];
+            if (row.Form.IsDisposed) { Reload(); return; }
+            row.Form.BringUp();
+            list.Invalidate();
+        }
+
+        void Reload()
+        {
+            var selected = (list.SelectedItem as Row)?.Form;
+            var top = list.TopIndex;
+            var rows = notes()
+                .Where(f => (hidden.Checked || !f.Note.Meta.Hidden) && NoteList.Matches(f.Note.Text, search.Text))
+                .OrderByDescending(f => f.Note.Modified)
+                .Select(f => (object)new Row { Form = f }).ToArray();
+            list.BeginUpdate();
+            list.Items.Clear();
+            list.Items.AddRange(rows);
+            var at = Array.FindIndex(rows, r => ((Row)r).Form == selected);
+            if (rows.Length > 0) list.SelectedIndex = Math.Max(0, at);
+            if (top < rows.Length) list.TopIndex = top;
+            list.EndUpdate();
+            empty.Text = search.Text.Trim().Length > 0 ? "찾는 메모가 없어요." : "보여 줄 메모가 없어요.";
+            empty.Visible = rows.Length == 0;
+            list.Visible = rows.Length > 0;
+        }
+
+        void Fill(Graphics g, Color color, Rectangle r, int radius)
+        {
+            using (var b = new SolidBrush(color))
+            using (var path = Shapes.Rounded(r, Px(radius)))
+                g.FillPath(b, path);
+        }
+
+        void DrawRow(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0) return;
+            var row = (Row)list.Items[e.Index];
+            var note = row.Note;
+            var g = e.Graphics;
+            var high = SystemInformation.HighContrast;
+            var on = (e.State & DrawItemState.Selected) != 0;
+            var ink = high && on ? SystemColors.HighlightText : Ink;
+            var soft = high ? ink : Muted;
+            var r = e.Bounds;
+            using (var back = new SolidBrush(BackColor)) g.FillRectangle(back, r);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // 열 자리는 스크롤 막대가 있든 없든 같다
+            var span = list.Width - SystemInformation.VerticalScrollBarWidth;
+            var box = new Rectangle(r.X, r.Y, span - 1, Px(68));
+            if (on) Fill(g, Theme.Rgb(Theme.P.SurfaceHover), box, 7);
+            else if (note.Meta.Hidden && !Theme.Dark && !high) Fill(g, Theme.Rgb(0xF7F9FB), box, 7);
+            if (e.Index > 0 && e.Index < list.Items.Count - 1)
+                using (var pen = new Pen(Theme.Rgb(Theme.P.Line))) g.DrawLine(pen, r.X, r.Y + Px(75), r.X + span, r.Y + Px(75));
+            var swatch = Theme.Rgb(Palette.NoteBody[note.Meta.Color]);
+            using (var b = new SolidBrush(swatch)) g.FillEllipse(b, r.X + Px(15), r.Y + Px(26), Px(16), Px(16));
+            using (var pen = new Pen(Theme.Rgb(0xC9D0D6))) g.DrawEllipse(pen, r.X + Px(15), r.Y + Px(26), Px(16), Px(16));
+
+            // 오른쪽 칸: 색 이름, 수정 시각, 숨긴 메모의 단추. 좁은 화면에서는 오른쪽 끝에 맞춰 당긴다
+            var right = r.X + span - Px(868);
+            const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
+            var chip = new Rectangle(right + Px(616), r.Y + Px(23), Px(68), Px(24));
+            Fill(g, swatch, chip, 12);
+            TextRenderer.DrawText(g, Palette.ColorNames[note.Meta.Color], small, new Point(chip.X + Px(19), r.Y + Px(27)), Theme.Rgb(Palette.Light.Text), flags);
+            TextRenderer.DrawText(g, NoteList.When(note.Modified, DateTime.Now), small, new Point(right + Px(714), r.Y + Px(26)), note.Meta.Hidden ? soft : ink, flags);
+
+            var width = Math.Max(Px(120), chip.X - (r.X + Px(45)) - Px(12));
+            var title = NoteList.Title(note.Text);
+            var badge = note.Meta.Hidden ? Px(56) : 0;
+            var titleWidth = Math.Min(TextRenderer.MeasureText(title, name, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width + Px(2), width - badge);
+            TextRenderer.DrawText(g, title, name, new Rectangle(r.X + Px(45), r.Y + Px(13), titleWidth, Px(24)), note.Meta.Hidden ? soft : ink, flags);
+            TextRenderer.DrawText(g, NoteList.Preview(note.Text), small, new Rectangle(r.X + Px(45), r.Y + Px(40), width, Px(20)), soft, flags);
+            if (!note.Meta.Hidden) return;
+            var tag = new Rectangle(r.X + Px(55) + titleWidth, r.Y + Px(13), Px(46), Px(21));
+            Fill(g, Theme.Rgb(Theme.P.Button), tag, 10);
+            TextRenderer.DrawText(g, "숨김", tiny, tag, Ink, flags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            var show = new Rectangle(right + Px(786), r.Y + Px(18), Px(78), Px(31));
+            Fill(g, Theme.Rgb(Theme.P.Button), show, 5);
+            TextRenderer.DrawText(g, "다시 보이기", tiny, show, Ink, flags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            DrawAt(e.Graphics, "노트 목록", heading, 36, 48, Ink);
+            DrawAt(e.Graphics, "메모를 누르면 해당 메모가 앞으로 옵니다.", small, 36, 74, Muted);
+            DrawAt(e.Graphics, "메모", strong, 52, 174, Muted);
+            DrawAt(e.Graphics, "색", strong, 654 - (int)(Narrow / Menus.Scale), 174, Muted);
+            DrawAt(e.Graphics, "수정한 시각", strong, 750 - (int)(Narrow / Menus.Scale), 174, Muted);
+            DrawAt(e.Graphics, "숨긴 메모는 ‘숨긴 메모 포함’을 켜고 ‘다시 보이기’를 누르면 목록에 돌아와요.", small, 36, 558, Muted);
+            DrawBox(e.Graphics, new Rectangle(Px(36), Px(97), Px(500) - Narrow, Px(44)), Edge, 5);
+            Fill(e.Graphics, Theme.Rgb(Theme.P.SurfaceHover), new Rectangle(ClientSize.Width - Px(181), Px(98), Px(145), Px(42)), 5);
+            using (var pen = new Pen(Muted, Menus.Scale * 1.5f))
+            {
+                e.Graphics.DrawEllipse(pen, Px(50), Px(111), Px(13), Px(13));
+                e.Graphics.DrawLine(pen, Px(61), Px(122), Px(67), Px(128));
+            }
+            using (var pen = new Pen(Theme.Rgb(Theme.P.Line)))
+            {
+                e.Graphics.DrawLine(pen, Px(36), Px(186), ClientSize.Width - Px(36), Px(186));
+                e.Graphics.DrawLine(pen, Px(36), ClientSize.Height - Px(86), ClientSize.Width - Px(36), ClientSize.Height - Px(86));
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (!disposing) return;
+            foreach (var f in new[] { heading, strong, name, small, tiny }) f.Dispose();
+        }
+    }
+}
