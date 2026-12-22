@@ -226,7 +226,7 @@ namespace JjokPin
                     height = (int)Math.Round(bodyFont.SizeInPoints * 20f * HeadingScale[run.Heading]);
                 }
                 if (mask != 0) SetEffects(run.Start, run.Length, mask, effects, height, face);
-                if ((style & (MdStyle.Marker | MdStyle.Quote | MdStyle.Done)) != 0)
+                if ((style & (MdStyle.Marker | MdStyle.Done)) != 0)
                 {
                     Select(run.Start, run.Length);
                     SelectionColor = soft;

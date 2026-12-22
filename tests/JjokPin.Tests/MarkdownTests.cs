@@ -161,4 +161,34 @@ public sealed class MarkdownTests
         var text = "t\n- 하나\n- 둘";
         Assert.Null(Markdown.ContinueList(text, text.IndexOf("하나"), out _, out _, out _));
     }
+
+    [Fact]
+    public void VeryLongLine_skipsInlineStyling_andStaysFast()
+    {
+        var text = "t\n" + "x " + string.Concat(Enumerable.Repeat("* _ ~~ ` ", 40000)); // 약 360KB 한 줄
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var runs = Markdown.Parse(text);
+        watch.Stop();
+        Assert.True(watch.ElapsedMilliseconds < 1000, "elapsed " + watch.ElapsedMilliseconds + " ms");
+        Assert.Single(runs);
+    }
+
+    [Fact]
+    public void InsideCodeBlock_checkboxAndListContinuation_areOff()
+    {
+        var text = "t\n```\n- [ ] a\n```";
+        Assert.Equal(-1, Markdown.CheckboxAt(text, text.IndexOf("[ ]") + 1));
+        bool clear; int cs, cl;
+        Assert.Null(Markdown.ContinueList(text.Substring(0, text.IndexOf("a\n") + 1), text.IndexOf("a\n") + 1, out clear, out cs, out cl));
+        var after = "t\n```\nx\n```\n- [ ] b";
+        Assert.True(Markdown.CheckboxAt(after, after.IndexOf("[ ]") + 1) > 0);
+    }
+
+    [Fact]
+    public void CheckboxInsideQuote_isClickable()
+    {
+        var text = "t\n> - [ ] a";
+        var box = text.IndexOf("[ ]");
+        Assert.Equal(box, Markdown.CheckboxAt(text, box + 1));
+    }
 }

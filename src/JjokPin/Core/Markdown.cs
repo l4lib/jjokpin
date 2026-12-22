@@ -121,7 +121,34 @@ namespace JjokPin.Core
                     }
                 }
             }
+            // 아주 긴 한 줄(붙여 넣은 로그·한 줄 JSON 등)은 짝 찾기 시간이 줄 길이의 제곱으로 늘어 앱이 멈추므로 줄 안쪽 꾸밈을 건너뛴다.
+            if (line.Length - start > MaxInlineLength) return;
             Inline(line, start, at, styles);
+        }
+
+        /// <summary>이 길이를 넘는 줄은 굵게·기울임 같은 줄 안쪽 꾸밈을 하지 않는다.</summary>
+        public const int MaxInlineLength = 2000;
+
+        /// <summary>lineStart 에서 시작하는 줄이 ``` 코드 블록 안쪽(여는 줄 포함 아님, 앞선 fence 가 홀수 개)인지.</summary>
+        static bool InFenceAt(string text, int lineStart)
+        {
+            var inFence = false;
+            var offset = 0;
+            while (offset < lineStart)
+            {
+                var end = text.IndexOf('\n', offset);
+                if (end < 0 || end >= lineStart) break;
+                if (offset > 0 && FenceRe.IsMatch(text.Substring(offset, end - offset))) inFence = !inFence;
+                offset = end + 1;
+            }
+            return inFence;
+        }
+
+        /// <summary>줄 앞의 인용 기호(&gt; )를 뺀 시작 위치.</summary>
+        static int AfterQuote(string line)
+        {
+            var q = QuoteRe.Match(line);
+            return q.Success ? q.Length : 0;
         }
 
         static void Inline(string line, int from, int at, MdStyle[] styles)
@@ -190,12 +217,14 @@ namespace JjokPin.Core
             if (lineStart == 0) return -1; // 첫 줄은 제목
             var lineEnd = text.IndexOf('\n', lineStart);
             if (lineEnd < 0) lineEnd = text.Length;
+            if (InFenceAt(text, lineStart)) return -1;
             var line = text.Substring(lineStart, lineEnd - lineStart);
-            var l = ListRe.Match(line);
+            var q = AfterQuote(line);
+            var l = ListRe.Match(line.Substring(q));
             if (!l.Success) return -1;
-            var box = BoxRe.Match(line.Substring(l.Length));
+            var box = BoxRe.Match(line.Substring(q + l.Length));
             if (!box.Success) return -1;
-            var start = lineStart + l.Length;
+            var start = lineStart + q + l.Length;
             return index >= start && index < start + box.Length ? start : -1;
         }
 
@@ -219,6 +248,7 @@ namespace JjokPin.Core
             var lineEnd = text.IndexOf('\n', lineStart);
             if (lineEnd < 0) lineEnd = text.Length;
             if (caret != lineEnd) return null;
+            if (InFenceAt(text, lineStart)) return null;
             var line = text.Substring(lineStart, lineEnd - lineStart);
             if (line.EndsWith("\r")) return null;
             var l = ListRe.Match(line);
