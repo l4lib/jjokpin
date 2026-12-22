@@ -25,6 +25,7 @@
 - Choose from six pastel colors, keep notes on top, and set opacity from 40% to 100%.
 - Change the font size of each note and choose a font and default size for new notes.
 - Use the first line as a bold, prominent title.
+- It styles and displays basic Markdown text such as bold, title, list, and checkboxes right where you type.
 - Press `Ctrl+Alt+N` to create a note; change the shortcut in Settings.
 - Search notes and restore hidden notes from the tray's note list.
 - Notes save automatically after you stop typing. Text is stored as Markdown.
@@ -44,6 +45,9 @@
 
 <p align="center"><img src="./docs/screen-dark.png" alt="Notes in the dark theme" width="76%"></p>
 <p align="center"><sub>Dark theme</sub></p>
+
+<p align="center"><img src="./docs/screen-markdown.png" alt="Markdown Note: Title, Bold, Checkbox, List" width="60%"></p>
+<p align="center"><sub>Markdown notes</sub></p>
 
 ## Get started
 
@@ -72,6 +76,19 @@
 | Delete a note | Choose `삭제` (Delete) in `…`. Its files move to the `trash` folder. |
 
 The app interface and menus are in Korean.
+
+## Markdown
+
+When you write Markdown in a memo, it styles and displays the text immediately as you type. Since the text is saved exactly as it is, the content remains the same even if you open the `.md` file in a different editor. Symbols such as `**` and `#` are not deleted but remain faint.
+
+- The first line always appears as the title of the memo. It is the same even if it starts with `#`.
+- `# Title`, `## Title`, `### Title`: Title line (three levels size)
+- `**bold**`, `*italic*`, `~~strike~~`
+- `` `code` ``: Code inside a line. Wrapping it in three backticks creates a code block.
+- `- item`, `1. item`: List. Press `Enter` at the end of a line to insert the next item symbol, and press `Enter` on an empty item to end the list.
+- `- [ ] todo`, `- [x] done`: Checkbox. Pressing inside the box swaps `[ ]` and `[x]`, and faintly strikes through completed tasks.
+- `> quote`
+- Other grammar, such as links, images, and tables, appears as regular text.
 
 ## Data and privacy
 

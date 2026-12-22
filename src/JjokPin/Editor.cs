@@ -1,18 +1,43 @@
 using System;
 using System.Drawing;
 using System.Linq;
+using JjokPin.Core;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace JjokPin
 {
-    /// <summary>메모 글 상자: 첫 줄은 굵고 크게, 스크롤 막대는 필요할 때만. 붙여넣기는 글자만.</summary>
+    /// <summary>
+    /// 메모 글 상자: 첫 줄은 굵고 크게, 스크롤 막대는 필요할 때만. 붙여넣기는 글자만.
+    /// 마크다운(굵게·제목·목록·체크 칸 등)은 글자를 그대로 둔 채 입력하는 자리에서 바로 꾸며 보여 준다(기호는 흐리게).
+    /// </summary>
     sealed class NoteEditor : RichTextBox
     {
         Font bodyFont, titleFont;
         bool composing, styling;
         int lines = -1, linePixels;
-        Color styledColor;
+        Color styledColor, styledBack;
+        readonly Timer settle = new Timer { Interval = 250 };
+
+        // 제목(#) 크기 배율. 줄 간격도 같은 배율로 키워 글자가 잘리지 않게 한다.
+        static readonly float[] HeadingScale = { 1f, 1.45f, 1.25f, 1.1f };
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct CharFormat2
+        {
+            public int cbSize;
+            public uint dwMask, dwEffects;
+            public int yHeight, yOffset, crTextColor;
+            public byte bCharSet, bPitchAndFamily;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szFaceName;
+            public short wWeight, sSpacing;
+            public int crBackColor, lcid, dwReserved;
+            public short sStyle, wKerning;
+            public byte bUnderlineType, bAnimation, bRevAuthor, bUnderlineColor;
+        }
+
+        const uint CfmBold = 1, CfmItalic = 2, CfmStrike = 8, CfmSize = 0x80000000, CfmFace = 0x20000000;
+        const uint CfeBold = 1, CfeItalic = 2, CfeStrike = 8;
 
         [StructLayout(LayoutKind.Sequential)]
         struct ParaFormat2
@@ -34,6 +59,7 @@ namespace JjokPin
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref ParaFormat2 lParam);
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref IntPtr lParam);
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref Point lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref CharFormat2 lParam);
 
         // 윈도우 ITextDocument. 쓰는 것은 Undo 뿐이라 앞의 15개는 자리만 맞춘다.
         [ComImport, Guid("8CC497C0-A1DF-11CE-8098-00AA0047BE5D"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
@@ -53,6 +79,19 @@ namespace JjokPin
             DetectUrls = false;
             AccessibleName = "메모 내용";
             ShortcutsEnabled = true;
+            // 입력이 잠시 멈추면 마크다운 꾸밈을 다시 입힌다(한글을 조합하는 중이나 마우스로 고르는 중에는 미룬다)
+            settle.Tick += (o, e) =>
+            {
+                settle.Stop();
+                if (composing || MouseButtons != MouseButtons.None) settle.Start();
+                else Restyle();
+            };
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) settle.Dispose();
+            base.Dispose(disposing);
         }
 
         public void SetFonts(Font body, Font title, int lineHeight)
@@ -80,12 +119,13 @@ namespace JjokPin
             if (TextLength == 0) { if (titleFont != null && !composing) SelectionFont = titleFont; lines = 0; return; }
             // 줄 수가 바뀔 때만 다시 꾸민다(한글 조합 중에 선택을 건드리면 입력이 끊긴다)
             if (IsHandleCreated && Text.Count(c => c == '\n') != lines) BeginInvoke((Action)Restyle);
+            else if (IsHandleCreated) { settle.Stop(); settle.Start(); }
         }
 
         /// <summary>글자색이 바뀌었을 때만 다시 꾸민다.</summary>
         public void Recolor()
         {
-            if (ForeColor != styledColor) Restyle();
+            if (ForeColor != styledColor || BackColor != styledBack) Restyle();
         }
 
         // 꾸밈은 실행 취소 기록에 남기지 않는다(Ctrl+Z 는 글만 되돌린다)
@@ -115,6 +155,7 @@ namespace JjokPin
             SendMessage(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero); // WM_SETREDRAW 끔
             var document = SuspendUndo();
             styledColor = ForeColor;
+            styledBack = BackColor;
             try
             {
                 var text = Text;
@@ -132,6 +173,7 @@ namespace JjokPin
                 format.dwMask = 0x80; // 제목 아래를 조금 더 띄운다
                 format.dySpaceAfter = 75;
                 SendMessage(Handle, 0x447, IntPtr.Zero, ref format);
+                ApplyMarkdown(text, format);
                 Select(start, length);
                 if (text.Length == 0) SelectionFont = titleFont;
             }
@@ -149,6 +191,72 @@ namespace JjokPin
             }
         }
 
+        // 흐린 글자색: 글자색을 바탕 쪽으로 반쯤 섞는다
+        Color Soft() => ForeColor.A == 0 ? ForeColor : Color.FromArgb(
+            (ForeColor.R + BackColor.R) / 2, (ForeColor.G + BackColor.G) / 2, (ForeColor.B + BackColor.B) / 2);
+
+        void SetEffects(int start, int length, uint mask, uint effects, int heightTwips = 0, string face = null)
+        {
+            Select(start, length);
+            var f = new CharFormat2 { dwMask = mask, dwEffects = effects, yHeight = heightTwips, szFaceName = face ?? "", bCharSet = 1 };
+            f.cbSize = Marshal.SizeOf(typeof(CharFormat2));
+            if (face != null) f.bPitchAndFamily = 1; // FIXED_PITCH
+            SendMessage(Handle, 0x444, (IntPtr)1, ref f); // EM_SETCHARFORMAT, SCF_SELECTION
+        }
+
+        // 마크다운 구간마다 굵기·기울임·취소선·글꼴·크기·색을 입힌다. 글자는 건드리지 않는다.
+        void ApplyMarkdown(string text, ParaFormat2 format)
+        {
+            var soft = Soft();
+            foreach (var run in Markdown.Parse(text))
+            {
+                var style = run.Style;
+                var title = (style & MdStyle.Title) != 0;
+                uint mask = 0, effects = 0;
+                var height = 0;
+                string face = null;
+                if ((style & MdStyle.Bold) != 0) { mask |= CfmBold; effects |= CfeBold; }
+                if ((style & (MdStyle.Italic | MdStyle.Quote)) != 0) { mask |= CfmItalic; effects |= CfeItalic; }
+                if ((style & (MdStyle.Strike | MdStyle.Done)) != 0) { mask |= CfmStrike; effects |= CfeStrike; }
+                // 고정폭 글꼴(Consolas)에는 한글이 없으므로, 영문·숫자·기호뿐인 구간에만 쓴다
+                if ((style & MdStyle.Code) != 0 && text.Skip(run.Start).Take(run.Length).All(c => c < 128)) { mask |= CfmFace; face = "Consolas"; }
+                if (run.Heading > 0 && !title)
+                {
+                    mask |= CfmBold | CfmSize; effects |= CfeBold;
+                    height = (int)Math.Round(bodyFont.SizeInPoints * 20f * HeadingScale[run.Heading]);
+                }
+                if (mask != 0) SetEffects(run.Start, run.Length, mask, effects, height, face);
+                if ((style & (MdStyle.Marker | MdStyle.Quote | MdStyle.Done)) != 0)
+                {
+                    Select(run.Start, run.Length);
+                    SelectionColor = soft;
+                }
+                if (run.Heading > 0 && !title)
+                {
+                    var heading = format;
+                    heading.dwMask = 0x100;
+                    using (var g = CreateGraphics()) heading.dyLineSpacing = (int)(linePixels * HeadingScale[run.Heading] * 1440 / g.DpiY);
+                    Select(run.Start, run.Length);
+                    SendMessage(Handle, 0x447, IntPtr.Zero, ref heading);
+                }
+            }
+        }
+
+        // 체크 칸을 누르면 [ ] ↔ [x]. 눌러서 생긴 글자 사이 커서 자리가 칸 안쪽([ 와 ] 사이)일 때만 바꾼다.
+        // 글자의 화면 좌표를 묻지 않으므로 줄 끝 오른쪽 빈 곳이나 칸 바로 옆을 눌러도 바뀌지 않는다.
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left || SelectionLength != 0 || TextLength == 0) return;
+            var caret = SelectionStart;
+            var text = Text;
+            var box = Markdown.CheckboxAt(text, caret);
+            if (box < 0 || caret == box) return;
+            Select(box + 1, 1);
+            SelectedText = text[box + 1] == ' ' ? "x" : " ";
+            Select(caret, 0);
+        }
+
         public void PastePlain()
         {
             if (Clipboard.ContainsText()) SelectedText = Clipboard.GetText().Replace("\r\n", "\n").Replace('\v', '\n');
@@ -159,6 +267,18 @@ namespace JjokPin
             if (keyData == (Keys.Control | Keys.V) || keyData == (Keys.Shift | Keys.Insert)) { PastePlain(); return true; }
             // Shift+Enter 는 윈도우에서 줄바꿈이 아닌 문자(VT)를 넣어 저장할 때 줄이 합쳐진다
             if (keyData == (Keys.Shift | Keys.Enter)) { SelectedText = "\n"; return true; }
+            // 목록(-, 1., - [ ]) 줄 끝에서 Enter 를 치면 다음 항목 기호를 넣고, 빈 항목에서 치면 목록을 끝낸다
+            if (keyData == Keys.Enter && !composing && SelectionLength == 0)
+            {
+                bool clear; int clearStart, clearLength;
+                var marker = Markdown.ContinueList(Text, SelectionStart, out clear, out clearStart, out clearLength);
+                if (marker != null)
+                {
+                    if (clear) { Select(clearStart, clearLength); SelectedText = ""; }
+                    else SelectedText = "\n" + marker;
+                    return true;
+                }
+            }
             // 글꼴 꾸밈 단축키(정렬, 줄 간격, 첨자)는 쓰지 않는다
             if (keyData == (Keys.Control | Keys.E) || keyData == (Keys.Control | Keys.R) || keyData == (Keys.Control | Keys.J) ||
                 keyData == (Keys.Control | Keys.L) || keyData == (Keys.Control | Keys.D1) || keyData == (Keys.Control | Keys.D2) ||

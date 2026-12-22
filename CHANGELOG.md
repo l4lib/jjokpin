@@ -1,5 +1,15 @@
 # 변경 기록 · Changelog
 
+## [Unreleased]
+
+### 한국어
+- 메모에 마크다운을 쓰면 굵게·기울임·취소선·제목·목록·체크 칸·인용·코드를 입력하는 자리에서 바로 보여 줍니다. 저장되는 글자는 그대로입니다.
+- 목록 줄 끝에서 `Enter`를 누르면 다음 항목이 이어지고, 체크 칸을 누르면 `[ ]`와 `[x]`가 바뀝니다.
+
+### English
+- When you enter Markdown syntax, it is displayed on the spot as bold, title, list, checkbox, etc. The saved text remains unchanged.
+- Press `Enter` at the end of a list line to continue to the next item, and press the checkbox to swap `[ ]` and `[x]`.
+
 ## [1.0.0] - 2026-12-16
 
 ### 한국어

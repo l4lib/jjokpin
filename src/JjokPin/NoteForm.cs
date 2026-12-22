@@ -214,6 +214,7 @@ namespace JjokPin
         void UpdateTitle()
         {
             var line = Note.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+            if (line != null) line = System.Text.RegularExpressions.Regex.Replace(line, @"^#{1,6}\s+", ""); // 마크다운 제목 기호는 창 이름에서 뺀다
             Text = string.IsNullOrEmpty(line) ? "쪽핀" : line.Length > 30 ? line.Substring(0, 30) : line;
         }
 
