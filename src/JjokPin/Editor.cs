@@ -204,6 +204,12 @@ namespace JjokPin
             SendMessage(Handle, 0x444, (IntPtr)1, ref f); // EM_SETCHARFORMAT, SCF_SELECTION
         }
 
+        static bool AsciiOnly(string text, int start, int length)
+        {
+            for (var i = start; i < start + length; i++) if (text[i] >= 128) return false;
+            return true;
+        }
+
         // 마크다운 구간마다 굵기·기울임·취소선·글꼴·크기·색을 입힌다. 글자는 건드리지 않는다.
         void ApplyMarkdown(string text, ParaFormat2 format)
         {
@@ -219,7 +225,7 @@ namespace JjokPin
                 if ((style & (MdStyle.Italic | MdStyle.Quote)) != 0) { mask |= CfmItalic; effects |= CfeItalic; }
                 if ((style & (MdStyle.Strike | MdStyle.Done)) != 0) { mask |= CfmStrike; effects |= CfeStrike; }
                 // 고정폭 글꼴(Consolas)에는 한글이 없으므로, 영문·숫자·기호뿐인 구간에만 쓴다
-                if ((style & MdStyle.Code) != 0 && text.Skip(run.Start).Take(run.Length).All(c => c < 128)) { mask |= CfmFace; face = "Consolas"; }
+                if ((style & MdStyle.Code) != 0 && AsciiOnly(text, run.Start, run.Length)) { mask |= CfmFace; face = "Consolas"; }
                 if (run.Heading > 0 && !title)
                 {
                     mask |= CfmBold | CfmSize; effects |= CfeBold;
