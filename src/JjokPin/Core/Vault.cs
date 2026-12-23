@@ -42,6 +42,11 @@ namespace JjokPin.Core
         /// <summary>잠긴 메모는 있는데 lock.key 가 없거나 깨졌다. 암호를 한 번 넣으면 다시 만든다.</summary>
         public bool KeyFileLost { get; private set; }
 
+        public string LostNotice => "잠금 정보 파일(lock.key)이 없거나 깨졌습니다. " + (Mode == LockMode.All ? "지금은 전체 잠금으로 보고 있습니다. " : "")
+            + "암호를 한 번 넣으면 다시 만듭니다. 그 뒤 설정에서 잠금 방식을 확인해 주세요.";
+        /// <summary>휴지통에 있는 잠긴 메모 수.</summary>
+        public int LockedTrash => NoteStore.Ids(store.TrashDir, NoteStore.Locked).Count;
+
         public Vault(NoteStore store, int iterations = MasterKey.DefaultIterations)
         {
             this.store = store;

@@ -132,10 +132,24 @@ namespace JjokPin
             return GetLastInputInfo(ref info) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.Time)) : TimeSpan.Zero;
         }
 
-        /// <summary>창을 화면 캡처와 공유에서 뺀다. 윈도우 10 2004 전에는 실패하고 아무 일도 없다.</summary>
+        /// <summary>창을 가리지 못했을 때 한 번만 부른다.</summary>
+        public static Action HideFailed;
+        static bool told;
+
+        /// <summary>창을 화면 캡처와 공유에서 뺀다. 윈도우 10 2004 전에는 실패한다.</summary>
         public static void HideFromCapture(Form form, bool hide)
         {
-            if (form.IsHandleCreated) SetWindowDisplayAffinity(form.Handle, hide ? 0x11u : 0u);
+            if (!form.IsHandleCreated || SetWindowDisplayAffinity(form.Handle, hide ? 0x11u : 0u) || !hide || told) return;
+            told = true;
+            HideFailed?.Invoke();
+        }
+
+        /// <summary>설정을 켤 때 이 컴퓨터에서 되는지 바로 해 본다.</summary>
+        public static void CheckHide(Form form)
+        {
+            told = false;
+            HideFromCapture(form, true);
+            HideFromCapture(form, false);
         }
     }
 
@@ -319,8 +333,9 @@ namespace JjokPin
 
         public bool Keeps(int index) => list.GetItemChecked(index);
 
-        public KeepForm(IEnumerable<string> names) : base("쪽핀 잠근 채로 둘 메모", 480, 440)
+        public KeepForm(IEnumerable<string> names, bool hideFromCapture) : base("쪽핀 잠근 채로 둘 메모", 480, 440)
         {
+            HandleCreated += (s, e) => Desktop.HideFromCapture(this, hideFromCapture);
             TopMost = true;
             Controls.Add(new Label { Text = "표시한 메모는 계속 잠겨 있습니다.\n표시를 빼면 암호 없이 읽을 수 있는 보통 파일로 바뀝니다.", ForeColor = Muted, Location = new Point(Px(30), Px(62)), Size = new Size(ClientSize.Width - Px(56), Px(42)) });
             list = new CheckedListBox { BorderStyle = BorderStyle.None, CheckOnClick = true, IntegralHeight = false, Font = item, BackColor = BackColor, ForeColor = Ink, Location = new Point(Px(40), Px(122)), Size = new Size(ClientSize.Width - Px(80), ClientSize.Height - Px(212)), AccessibleName = "잠근 채로 둘 메모" };

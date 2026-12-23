@@ -148,7 +148,7 @@ JjokPinData/
 └── trash/              deleted notes
 ```
 
-The body of an unlocked memo is UTF-8 Markdown text and is saved as an unencrypted file. Please turn on the memo lock feature first before writing sensitive content. Quit JjokPin before editing note files by hand; the app may overwrite your edits the next time it saves.
+The body of an unlocked memo is UTF-8 Markdown text and is saved as an unencrypted file. To store sensitive content, first create and lock a blank note, and then write the content. If you lock the note after writing the content, unencrypted previous files may remain on the disk. Quit JjokPin before editing note files by hand; the app may overwrite your edits the next time it saves.
 
 ## FAQ
 

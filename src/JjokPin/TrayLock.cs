@@ -9,20 +9,19 @@ using Microsoft.Win32;
 namespace JjokPin
 {
     /// <summary>메모 잠금에서 창과 파일을 잇는 부분: 암호 묻기, 자동 잠금, 방식 바꾸기.</summary>
-    sealed partial class TrayApp
+    sealed partial class TrayApp : ILockView
     {
         const string Wrong = "암호가 맞지 않습니다.";
         const string Forget = "암호를 잊으면 메모를 되찾을 수 없다는 것을 알고 있어요.";
         const string Broken = "파일이 깨져 열 수 없습니다. 백업한 파일이 있으면 되돌려 주세요. 이 파일은 지우지 않고 그대로 둡니다.";
 
         readonly Vault vault;
-        /// <summary>전체 잠금을 푼 동안에만 있다. 고른 메모 방식에서는 마스터 키를 들고 있지 않는다.</summary>
-        Keyring ring;
+        readonly LockSession session;
         readonly Timer autoLock = new Timer { Interval = 5000 };
 
         public Vault Vault => vault;
         public bool HideLocked => settings.HideFromCapture;
-        List<Note> Notes => forms.Select(f => f.Note).ToList();
+        public List<Note> Notes => forms.Select(f => f.Note).ToList();
 
         void RefreshTrayMenu()
         {
@@ -33,14 +32,15 @@ namespace JjokPin
         void StartLock()
         {
             RefreshTrayMenu();
+            Desktop.HideFailed = () => Balloon("이 윈도우에서는 메모를 화면 캡처에서 가릴 수 없습니다. 푼 메모가 캡처와 화면 공유에 그대로 보입니다. Windows 10 버전 2004 이상에서 됩니다.");
             autoLock.Tick += (s, e) => LockIdle();
             autoLock.Start();
             SystemEvents.SessionSwitch += OnSessionSwitch;
             SystemEvents.PowerModeChanged += OnPowerMode;
             if (vault.KeyFileLost)
-                Balloon("잠금 정보 파일(lock.key)이 없거나 깨졌습니다. 암호를 한 번 넣으면 다시 만듭니다. 그 뒤 설정에서 잠금 방식을 확인해 주세요.");
+                Balloon(vault.LostNotice);
             // 메시지 처리가 시작된 뒤에 묻는다
-            if (vault.Mode == LockMode.All) ui.BeginInvoke((Action)(() => { if (UnlockAll() && forms.Count == 0) NewNote(); }));
+            if (vault.Mode == LockMode.All) ui.BeginInvoke((Action)(() => { if (session.UnlockAll() && forms.Count == 0) NewNote(); }));
         }
 
         void StopLock()
@@ -62,13 +62,14 @@ namespace JjokPin
             if (e.Mode == PowerModes.Suspend && !ui.IsDisposed) ui.Invoke((Action)LockNow);
         }
 
-        /// <summary>푼 메모를 모두 다시 잠근다. 저장하지 못한 메모는 글을 잃지 않게 풀어 둔 채 다음에 다시 잠근다.</summary>
+        /// <summary>푼 메모를 모두 다시 잠근다.</summary>
         public void LockNow()
         {
             SecretClipboard.Clear();
-            foreach (var f in forms.ToArray()) f.SealNote();
-            ring = null;
+            session.LockNow();
             RefreshList();
+            // 메모 제목이 보이는 창도 닫는다(취소한 것이 된다)
+            Application.OpenForms.OfType<KeepForm>().FirstOrDefault()?.Close();
         }
 
         // 고른 메모: 그 메모를 쓰지 않은 시간으로 하나씩. 전체: 컴퓨터를 쓰지 않은 시간으로 한꺼번에
@@ -77,7 +78,7 @@ namespace JjokPin
             var limit = TimeSpan.FromMinutes(settings.AutoLockMinutes);
             if (vault.Mode == LockMode.All)
             {
-                if ((ring != null || forms.Any(f => f.Note.Encrypted && !f.Note.Sealed)) && Desktop.Idle() >= limit) LockNow();
+                if ((session.Ring != null || forms.Any(f => f.Note.Encrypted && !f.Note.Sealed)) && Desktop.Idle() >= limit) LockNow();
                 return;
             }
             foreach (var f in forms.ToArray())
@@ -103,7 +104,7 @@ namespace JjokPin
                 return dialog.ShowDialog() == DialogResult.OK;
         }
 
-        Keyring AskPassword(string title, string message)
+        public Keyring AskPassword(string title, string message)
         {
             Keyring keys = null;
             return Prompt(title, message, new[] { "마스터 암호" }, null, "확인", v => (keys = vault.Unlock(v[0], Notes)) == null ? Wrong : null) ? keys : null;
@@ -111,7 +112,7 @@ namespace JjokPin
 
         static string CheckNew(string first, string second) => Vault.Weakness(first) ?? (first == second ? null : "두 암호가 서로 다릅니다.");
 
-        Keyring CreatePassword()
+        public Keyring CreatePassword()
         {
             Keyring keys = null;
             var ok = Prompt("마스터 암호 정하기",
@@ -141,70 +142,40 @@ namespace JjokPin
                     try { fresh = vault.ChangePassword(keys, v[1], Notes, out skipped); }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                     {
-                        if (ring != null) ring = keys;
+                        if (session.Ring != null) session.Ring = keys;
                         return "끝내지 못했습니다. 다음에 암호를 넣으면 이어서 합니다. " + e.Message;
                     }
                     return null;
                 });
             if (!ok) return;
-            if (ring != null) ring = fresh;
+            if (session.Ring != null) session.Ring = fresh;
             Tell(owner, "암호를 바꿨습니다." + (skipped.Count == 0 ? "" : "\n\n다른 암호로 잠겼거나 깨진 파일은 그대로 두었습니다.\n" + Short(skipped)));
         }
 
         // ── 풀기와 잠그기 ──
 
-        /// <summary>전체 잠금을 푼다. 멈췄던 일이 있으면 마저 한다. 취소하면 false.</summary>
-        bool UnlockAll()
-        {
-            if (ring != null) return true;
-            var keys = AskPassword("쪽핀 잠금 풀기", "모든 메모의 잠금을 풉니다.");
-            if (keys == null) return false;
-            ring = keys;
-            Finish(keys);
-            var stuck = 0;
-            foreach (var f in forms.ToArray())
-            {
-                if (Open(f, keys, null) != OpenResult.Ok) stuck++;
-                f.ShowContent();
-            }
-            RefreshList();
-            if (stuck > 0) Tell(null, "열지 못한 메모가 " + stuck + "개 있습니다. 깨졌거나 다른 암호로 잠긴 파일입니다. 그 메모를 누르면 암호를 따로 넣을 수 있습니다.");
-            return true;
-        }
+        void ILockView.Added(Note note) => Open(note);
 
-        OpenResult Open(NoteForm form, Keyring keys, string password)
-        {
-            try { return vault.Open(form.Note, keys, password); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return OpenResult.Damaged; }
-        }
-
-        void Finish(Keyring keys)
-        {
-            var notes = Notes;
-            var had = notes.Count;
-            var failed = vault.Finish(keys, notes);
-            foreach (var added in notes.Skip(had)) Open(added);
-            foreach (var f in forms) f.ShowContent();
-            Report(failed);
-        }
+        // 창에 아직 글을 옮기지 않은 메모도 있으므로 창의 글이 아니라 메모의 글을 저장한다(SealNote 참고)
+        void ILockView.Seal(Note note) => forms.FirstOrDefault(f => f.Note == note)?.SealNote();
 
         /// <summary>잠긴 메모를 눌렀을 때.</summary>
         public void UnlockNote(NoteForm form)
         {
-            if (vault.Mode == LockMode.All && ring == null) { UnlockAll(); return; }
+            if (vault.Mode == LockMode.All && session.Ring == null) { session.UnlockAll(); return; }
             var name = form.Note.Meta.Alias;
             Keyring keys = null;
             var ok = Prompt("메모 잠금 풀기", name == null ? "이 메모를 엽니다." : "‘" + name + "’ 메모를 엽니다.", new[] { "마스터 암호" }, null, "풀기", v =>
             {
                 keys = vault.Unlock(v[0], Notes);
-                var result = Open(form, keys, v[0]);
+                var result = session.Open(form.Note, keys, v[0]);
                 return result == OpenResult.Ok ? null : result == OpenResult.Damaged ? Broken : Wrong;
             });
             if (!ok) return;
-            if (keys != null) Finish(keys);
+            var failed = keys == null ? new List<string>() : session.Finish(keys);
             form.ShowContent();
             form.BringUp();
-            RefreshList();
+            Report(failed, 0);
         }
 
         /// <summary>‘이 메모 잠그기’. 암호가 없으면 먼저 정한다.</summary>
@@ -215,8 +186,8 @@ namespace JjokPin
             if (keys == null || !form.Save()) return;
             try { vault.Lock(form.Note, keys); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(form, "잠그지 못했습니다. 메모는 그대로 있습니다.\n\n" + e.Message); return; }
+            form.ShowContent(); // 다른 편집기로 고친 글이면 창의 글과 다르다
             form.SealNote();
-            form.ShowContent();
             RefreshList();
         }
 
@@ -249,13 +220,14 @@ namespace JjokPin
             {
                 if (dialog.ShowDialog(owner) != DialogResult.OK) return LockState;
                 settings.AutoLockMinutes = dialog.Minutes;
+                if (dialog.HideFromCapture && !settings.HideFromCapture) Desktop.CheckHide(owner);
                 settings.HideFromCapture = dialog.HideFromCapture;
                 SaveSettings();
                 if (dialog.Mode != vault.Mode)
                     try { SetMode(owner, dialog.Mode); }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(owner, "끝내지 못했습니다. 메모는 그대로 있습니다. 저장 폴더를 확인하고 다시 해 주세요.\n\n" + e.Message); }
                 // 암호만 확인하고 그만뒀으면 그러느라 연 메모를 다시 잠근다
-                if (vault.Mode == LockMode.All && ring == null) LockNow();
+                if (vault.Mode == LockMode.All && session.Ring == null) LockNow();
                 RefreshTrayMenu();
                 foreach (var f in forms) f.ShowContent();
                 list?.Close(); // 방식에 따라 목록에 보이는 것이 달라지므로 새로 연다
@@ -265,52 +237,47 @@ namespace JjokPin
 
         void SetMode(Form owner, LockMode mode)
         {
-            if (!SaveAll()) { Tell(owner, "저장하지 못한 메모가 있어 잠금 방식을 바꾸지 않았습니다."); return; }
-            var keys = vault.HasPassword ? AskPassword("잠금 방식 바꾸기", "바꾸려면 마스터 암호를 넣어 주세요.") : CreatePassword();
-            if (keys == null) return;
-            if (mode == LockMode.Selected && vault.Mode == LockMode.Selected) return; // 방금 암호를 정했다. 잠글 메모는 메뉴에서 고른다
-            Finish(keys);
-            if (mode == LockMode.All)
-            {
-                var notes = Notes;
-                var had = notes.Count;
-                var failed = vault.LockEverything(keys, notes);
-                foreach (var added in notes.Skip(had)) Open(added);
-                ring = keys;
-                foreach (var f in forms) Open(f, keys, null);
-                Report(failed);
-                return;
-            }
-
-            // 목록에서 무엇인지 알아볼 수 있게 먼저 연다
-            foreach (var f in forms) Open(f, keys, null);
-            var locked = forms.Where(f => f.Note.Encrypted).ToList();
-            var free = new List<Note>();
-            if (mode == LockMode.Off) free = locked.Select(f => f.Note).ToList();
-            else if (locked.Count > 0)
-                using (var dialog = new KeepForm(locked.Select(f => NoteList.Title(f.Note, true))) { Icon = AppIcon })
-                {
-                    if (dialog.ShowDialog(owner) != DialogResult.OK) return;
-                    free = locked.Where((f, i) => !dialog.Keeps(i)).Select(f => f.Note).ToList();
-                }
-            if (free.Count > 0 && !Sure(owner, "메모 " + free.Count + "개가 암호 없이 누구나 읽을 수 있는 보통 텍스트 파일로 바뀝니다.\n계속할까요?")) return;
-            Report(mode == LockMode.Off ? vault.TurnOff(keys, free) : vault.LockSelected(keys, free));
-            ring = null;
-            foreach (var f in forms) f.SealNote();
+            if (SaveAll()) session.SetMode(mode);
+            else Tell(owner, "저장하지 못한 메모가 있어 잠금 방식을 바꾸지 않았습니다.");
         }
+
+        bool ILockView.ConfirmPlain(int notes, int trash) => Sure(null, string.Join("\n", new[]
+        {
+            notes == 0 ? null : "메모 " + notes + "개가 암호 없이 누구나 읽을 수 있는 보통 텍스트 파일로 바뀝니다.",
+            trash == 0 ? null : "휴지통의 잠긴 메모 " + trash + "개는 바뀌지 않고, 지금 암호로만 열립니다.",
+            "계속할까요?",
+        }.Where(line => line != null)));
+
+        Func<int, bool> ILockView.ChooseKeep(List<string> titles)
+        {
+            using (var dialog = new KeepForm(titles, settings.HideFromCapture) { Icon = AppIcon })
+            {
+                if (dialog.ShowDialog() != DialogResult.OK) return null;
+                var keep = titles.Select((t, i) => dialog.Keeps(i)).ToArray();
+                return i => keep[i];
+            }
+        }
+
+        void ILockView.LockedMeanwhile() => Tell(null, "그사이 메모가 다시 잠겨서 잠금 방식을 바꾸지 않았습니다. 다시 해 주세요.");
 
         // ── 알림 ──
 
         static string Short(List<string> lines) => string.Join("\n", lines.Take(5)) + (lines.Count > 5 ? "\n… 외 " + (lines.Count - 5) + "개" : "");
 
-        static void Report(List<string> failed)
+        public void Report(List<string> failed, int stuck)
         {
+            foreach (var f in forms) f.ShowContent();
+            RefreshList();
             if (failed.Count > 0) Tell(null, "바꾸지 못한 메모가 " + failed.Count + "개 있습니다. 파일은 지우지 않고 그대로 두었습니다.\n\n" + Short(failed));
+            if (stuck > 0) Tell(null, "열지 못한 메모가 " + stuck + "개 있습니다. 깨졌거나 다른 암호로 잠긴 파일입니다. 그 메모를 누르면 암호를 따로 넣을 수 있습니다.");
         }
 
-        static void Tell(Form owner, string text) => MessageBox.Show(owner, text, "쪽핀", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        // 설정 창에서 시작한 일이면 알림이 그 뒤에 숨지 않게 한다
+        static Form Settling => Application.OpenForms.OfType<SettingsForm>().FirstOrDefault();
+
+        static void Tell(Form owner, string text) => MessageBox.Show(owner ?? Settling, text, "쪽핀", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         static bool Sure(Form owner, string text) =>
-            MessageBox.Show(owner, text, "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            MessageBox.Show(owner ?? Settling, text, "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
 }

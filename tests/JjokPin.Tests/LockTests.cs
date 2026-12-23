@@ -678,4 +678,192 @@ public sealed class LockTests : IDisposable
         Assert.Equal(5, Store().LoadSettings().AutoLockMinutes);
         Assert.Equal(LockMode.Off, Open(Store()).Mode); // 잠금 기본값은 꺼짐
     }
+
+    [Fact]
+    public void HalfOfAnEmoji_isStillSavedAndLocked()
+    {
+        var store = Store();
+        var a = Add(store, Body(1));
+        var vault = Open(store);
+        var keys = vault.Create(Old, LockMode.Selected);
+        vault.Lock(a, keys);
+        a.Text = Body(2) + "\uD83D"; // 이모지를 지우다 앞쪽 반만 남은 글
+        store.Save(a);
+        vault.Close(a);
+        Assert.Equal(OpenResult.Ok, vault.Open(a, keys));
+        Assert.Equal(Body(2) + "\uFFFD", a.Text); // 보통 메모를 저장할 때와 같다
+        NoPlaintext(root);
+    }
+
+    [Fact]
+    public void LostKeyNotice_saysWhenItGuessedAll()
+    {
+        var store = Store();
+        var vault = Open(store);
+        vault.Lock(Add(store, Body(1)), vault.Create(Old, LockMode.Selected));
+        File.Delete(Path.Combine(root, "lock.key"));
+        Assert.Contains("지금은 전체 잠금으로 보고 있습니다", Open(Store()).LostNotice);
+        Add(store, "보통 메모");
+        Assert.DoesNotContain("전체 잠금", Open(Store()).LostNotice);
+    }
+
+    // ── 방식 바꾸기와 전체 풀기의 순서: 화면 대신 정해 둔 답을 준다 ──
+
+    sealed class FakeView : ILockView
+    {
+        public NoteStore Store;
+        public Vault Vault;
+        public string Password = Old;
+        public List<string> Log = new List<string>();
+        public Func<bool> Confirm = () => true;
+        public Func<Func<int, bool>> Keep = () => i => true;
+        public Action OnReport = () => { };
+        public List<Note> All;
+
+        public List<Note> Notes => All.ToList();
+        public void Added(Note note) => All.Add(note);
+        public void Seal(Note note) { if (!note.Encrypted || note.Sealed) return; Store.Save(note); Vault.Close(note); }
+        public Keyring AskPassword(string title, string message) { Log.Add("암호"); return Password == null ? null : Vault.Unlock(Password, Notes); }
+        public Keyring CreatePassword() { Log.Add("새 암호"); return Vault.Create(Old, LockMode.Selected); }
+        public bool ConfirmPlain(int notes, int trash) { Log.Add("확인 " + notes + "," + trash); return Confirm(); }
+        public Func<int, bool> ChooseKeep(List<string> titles) { Log.Add("고르기 " + string.Join("|", titles)); return Keep(); }
+        public void Report(List<string> failed, int stuck) { Log.Add("알림 " + failed.Count + "," + stuck); OnReport(); }
+        public void LockedMeanwhile() => Log.Add("그사이 잠김");
+    }
+
+    /// <summary>메모 셋이 모두 잠긴 채로 막 켠 상태.</summary>
+    LockSession Session(LockMode mode, out FakeView view)
+    {
+        root = NewRoot();
+        var store = Store();
+        var vault = Open(store);
+        var notes = Enumerable.Range(0, 3).Select(i => Add(store, Body(i))).ToList();
+        var keys = vault.Create(Old, mode);
+        foreach (var n in notes) vault.Lock(n, keys);
+        store = Store();
+        view = new FakeView { Store = store, Vault = Open(store), All = store.LoadAll() };
+        return new LockSession(view.Vault, view);
+    }
+
+    void StillLocked(FakeView view, LockMode mode)
+    {
+        Assert.All(view.All, n => Assert.True(n.Sealed));
+        Assert.Equal(mode, Open(Store()).Mode);
+        NoPlaintext(root);
+        Recover(Old, 3);
+    }
+
+    [Theory]
+    [InlineData(LockMode.Selected)]
+    [InlineData(LockMode.All)]
+    public void TurningOff_opensNothingUntilConfirmed(LockMode from)
+    {
+        FakeView view;
+        var session = Session(from, out view);
+        view.Confirm = () => { Assert.All(view.All, n => Assert.True(n.Sealed)); return false; };
+        session.SetMode(LockMode.Off);
+        Assert.Equal(new[] { "확인 3,0" }, view.Log); // 암호도 묻지 않는다
+        StillLocked(view, from);
+
+        view.Confirm = () => true;
+        view.Password = null; // 확인은 했지만 암호 창을 취소
+        session.SetMode(LockMode.Off);
+        StillLocked(view, from);
+
+        view.Password = Old;
+        session.SetMode(LockMode.Off);
+        Assert.Equal(LockMode.Off, Open(Store()).Mode);
+        Assert.Equal(Enumerable.Range(0, 3).Select(Body), Store().LoadAll().Select(n => n.Text));
+    }
+
+    [Fact]
+    public void TurningOff_warnsAboutLockedTrash()
+    {
+        FakeView view;
+        var session = Session(LockMode.Selected, out view);
+        foreach (var n in view.Notes) view.Store.MoveToTrash(n);
+        view.All.Clear();
+        view.Confirm = () => false;
+        session.SetMode(LockMode.Off);
+        Assert.Equal(new[] { "확인 0,3" }, view.Log);
+        Assert.Equal(LockMode.Selected, Open(Store()).Mode);
+    }
+
+    [Fact]
+    public void CancelledSwitchToSelected_relocksOnlyWhatItOpened()
+    {
+        foreach (var atKeep in new[] { true, false })
+        {
+            FakeView view;
+            var session = Session(LockMode.All, out view);
+            if (atKeep) view.Keep = () => null;
+            else { view.Keep = () => i => false; view.Confirm = () => false; }
+            session.SetMode(LockMode.Selected);
+            Assert.StartsWith("고르기 " + Secret + "0|", view.Log[1]);
+            StillLocked(view, LockMode.All);
+
+            // 이미 풀어 둔 상태였다면 그대로 풀려 있다
+            Assert.True(session.UnlockAll());
+            session.SetMode(LockMode.Selected);
+            Assert.NotNull(session.Ring);
+            Assert.All(view.All, n => Assert.False(n.Sealed));
+        }
+    }
+
+    [Fact]
+    public void FailedSwitch_atAnyStep_relocksWhatItOpened()
+    {
+        foreach (var to in new[] { LockMode.Off, LockMode.Selected, LockMode.All })
+            for (var k = 0; k < 25; k++)
+            {
+                FakeView view;
+                var session = Session(to == LockMode.All ? LockMode.Selected : LockMode.All, out view);
+                view.Keep = () => i => i == 0;
+                var left = k;
+                view.Store.BeforeDisk = what => { if (left-- == 0) throw new IOException("가짜 오류"); };
+                try { session.SetMode(to); } catch (IOException) { }
+                view.Store.BeforeDisk = null;
+                if (view.Vault.Mode != LockMode.All)
+                {
+                    Assert.Null(session.Ring);
+                    Assert.All(view.All, n => Assert.True(n.Sealed || !n.Encrypted));
+                }
+                else if (session.Ring == null) Assert.All(view.All, n => Assert.True(n.Sealed));
+                Recover(Old, 3);
+            }
+    }
+
+    [Fact]
+    public void LockedWhileNoticeIsOpen_staysLocked()
+    {
+        FakeView view;
+        var session = Session(LockMode.All, out view);
+        view.OnReport = session.LockNow; // 알림 창이 떠 있는 동안 윈도우가 잠긴다
+        Assert.False(session.UnlockAll()); // true 면 새 메모를 만들다 키가 없어 오류가 난다
+        StillLocked(view, LockMode.All);
+
+        session = Session(LockMode.Selected, out view);
+        view.OnReport = session.LockNow;
+        session.SetMode(LockMode.All);
+        Assert.Null(session.Ring);
+        StillLocked(view, LockMode.All);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LockedWhileAsking_stopsTheSwitch(bool atKeep)
+    {
+        foreach (var opened in new[] { false, true })
+        {
+            FakeView view;
+            var session = Session(LockMode.All, out view);
+            if (opened) Assert.True(session.UnlockAll());
+            view.Keep = () => { if (atKeep) session.LockNow(); return i => false; };
+            view.Confirm = () => { if (!atKeep) session.LockNow(); return true; };
+            session.SetMode(LockMode.Selected);
+            Assert.Equal("그사이 잠김", view.Log.Last());
+            StillLocked(view, LockMode.All);
+        }
+    }
 }

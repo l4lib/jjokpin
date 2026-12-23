@@ -32,6 +32,7 @@ namespace JjokPin
             this.store = store;
             settings = store.LoadSettings();
             vault = new Vault(store);
+            session = new LockSession(vault, this);
             Theme.Dark = settings.Theme == Settings.DarkTheme;
             ToolStripManager.Renderer = new ThemeRenderer();
             using (var s = typeof(TrayApp).Assembly.GetManifestResourceStream("app.ico"))
@@ -94,8 +95,8 @@ namespace JjokPin
         public void NewNote()
         {
             Note note;
-            if (vault.Mode == LockMode.All && !UnlockAll()) return; // 전체 잠금에서는 새 메모도 처음부터 암호화한다
-            try { note = store.Create(DateTime.Now, vault.Mode == LockMode.All ? ring.Current : null); }
+            if (vault.Mode == LockMode.All && !session.UnlockAll()) return; // 전체 잠금에서는 새 메모도 처음부터 암호화한다
+            try { note = store.Create(DateTime.Now, vault.Mode == LockMode.All ? session.Ring.Current : null); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { SaveFailed(e); return; }
 
             // 겹쳐 보이지 않게 조금씩 비켜서 띄운다

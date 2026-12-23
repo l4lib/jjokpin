@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.Serialization.Json;
 using System.Text;
 
@@ -119,13 +120,14 @@ namespace JjokPin.Core
         internal void WriteLocked(string path, byte[] envelope, byte[] key, string text)
         {
             var payload = Utf8.GetBytes(text);
-            WriteAtomic(path, LockFile.Seal(envelope, key, payload), written => { if (!SameText(written, key, text)) throw new IOException("암호화한 파일을 다시 열어 보니 글이 달랐습니다. 원래 파일은 그대로 두었습니다."); });
+            WriteAtomic(path, LockFile.Seal(envelope, key, payload), written => { if (!SamePayload(written, key, payload)) throw new IOException("암호화한 파일을 다시 열어 보니 글이 달랐습니다. 원래 파일은 그대로 두었습니다."); });
         }
 
-        internal static bool SameText(byte[] data, byte[] key, string text)
+        // 글자로 비교하면 안 된다. 반쪽만 남은 이모지는 저장할 때 다른 글자로 바뀌므로 늘 다르게 나온다
+        static bool SamePayload(byte[] data, byte[] key, byte[] payload)
         {
-            byte[] payload;
-            return LockFile.OpenBody(data, key, out payload) && Utf8.GetString(payload) == text;
+            byte[] again;
+            return LockFile.OpenBody(data, key, out again) && again.SequenceEqual(payload);
         }
 
         public void MoveToTrash(Note note)
