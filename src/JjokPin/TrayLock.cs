@@ -20,6 +20,7 @@ namespace JjokPin
         readonly Timer autoLock = new Timer { Interval = 5000 };
 
         public Vault Vault => vault;
+        public bool Shut(Note note) => session.Shut(note);
         public Reveal Reveal => session.Reveal;
         public bool HideLocked => settings.HideFromCapture;
         public List<Note> Notes => forms.Select(f => f.Note).ToList();
@@ -80,7 +81,7 @@ namespace JjokPin
             var limit = TimeSpan.FromMinutes(settings.AutoLockMinutes);
             if (vault.Mode == LockMode.All)
             {
-                if ((session.Ring != null || forms.Any(f => f.Note.Encrypted && !f.Note.Sealed)) && Desktop.Idle() >= limit) LockNow();
+                if ((session.Ring != null || forms.Any(f => !session.Shut(f.Note))) && Desktop.Idle() >= limit) LockNow();
                 return;
             }
             foreach (var f in forms.ToArray())

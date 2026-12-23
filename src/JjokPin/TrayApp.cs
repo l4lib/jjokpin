@@ -119,7 +119,7 @@ namespace JjokPin
 
         public bool Save(Note note)
         {
-            try { store.Save(note); saveErrorShown = false; return true; }
+            try { session.Save(store, note); saveErrorShown = false; return true; }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { SaveFailed(e); return false; }
         }
 

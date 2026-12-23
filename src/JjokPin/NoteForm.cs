@@ -30,7 +30,7 @@ namespace JjokPin
         {
             this.app = app;
             Note = note;
-            draft = new NoteDraft(note);
+            draft = new NoteDraft(note, app.Shut);
             var meta = note.Meta;
 
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
@@ -234,15 +234,15 @@ namespace JjokPin
         {
             if (swapping) return;
             if (draft.Take(box.Text)) { UpdateTitle(); Touch(); }
-            else if (!Note.Sealed && !draft.Loaded) ShowContent(); // 창이 옛 글이면 메모의 글로 다시 채운다
+            else if (!app.Shut(Note) && !draft.Loaded) ShowContent(); // 창이 옛 글이면 메모의 글로 다시 채운다
         }
 
         /// <summary>메모가 잠겼는지, 풀렸는지에 맞춰 창을 다시 채운다. 실행 취소 기록도 비운다.</summary>
         public void ShowContent()
         {
             draft.Unload();
-            var text = Note.Text.Replace("\r\n", "\n");
-            var show = !Note.Sealed;
+            var show = !app.Shut(Note);
+            var text = show ? Note.Text.Replace("\r\n", "\n") : "";
             if (show != box.Visible || locked.Visible == show || box.Text != text)
             {
                 var focused = ContainsFocus;
@@ -256,7 +256,7 @@ namespace JjokPin
             }
             draft.Load(box.Text);
             box.Secret = Note.Encrypted;
-            locked.SetTitle(Note.Meta.Alias ?? NoteList.LockedName);
+            locked.SetTitle(NoteList.Cover(Note), Note.Encrypted ? null : NoteList.UnfinishedNotice);
             Desktop.HideFromCapture(this, app.HideLocked && Note.Encrypted && show);
             UpdateTitle();
         }
@@ -264,7 +264,7 @@ namespace JjokPin
         /// <summary>저장한 뒤 글을 창과 메모리에서 지운다. 저장하지 못하면 잠그지 않는다(글을 잃지 않는 것이 먼저다).</summary>
         public void SealNote()
         {
-            if (discarded || !Note.Encrypted || Note.Sealed) return;
+            if (discarded || app.Shut(Note) && !draft.Loaded || !Note.Encrypted && app.Reveal != Reveal.None) return;
             if (draft.Seal(box.Text, Save, app.Vault)) ShowContent();
         }
 
@@ -277,7 +277,7 @@ namespace JjokPin
 
         void FocusContent()
         {
-            if (Note.Sealed) locked.Focus(); else box.Focus();
+            if (app.Shut(Note)) locked.Focus(); else box.Focus();
         }
 
         public void UpdateTitle()
@@ -380,14 +380,14 @@ namespace JjokPin
             showLockItems = () =>
             {
                 protect.Available = !Note.Encrypted && app.Vault.Mode != LockMode.All;
-                unlock.Available = Note.Sealed;
+                unlock.Available = app.Shut(Note);
                 relock.Available = Note.Encrypted && !Note.Sealed;
                 alias.Available = Note.Encrypted;
                 unprotect.Available = Note.Encrypted && !Note.Sealed && app.Vault.Mode != LockMode.All;
             };
             var delete = Menus.Item("삭제", (s, e) =>
             {
-                if (!Note.Sealed && Note.Text.Trim().Length == 0 ||
+                if (!app.Shut(Note) && Note.Text.Trim().Length == 0 ||
                     MessageBox.Show(this, "이 메모를 삭제할까요?\n데이터 폴더의 trash 에 남습니다.", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     BeginInvoke((Action)(() => app.Delete(this))); // 메뉴가 닫힌 뒤에 창을 없앤다
             });

@@ -115,19 +115,20 @@ namespace JjokPin.Core
             return false;
         }
 
-        public void Save(Note note)
+        /// <param name="text">false 면 글 파일은 건드리지 않고 모양만 저장한다.</param>
+        public void Save(Note note, bool text = true)
         {
             Directory.CreateDirectory(NotesDir);
             // 잠긴 메모는 글을 모르므로 글 파일에 손대지 않고 모양만 저장한다
-            if (!note.Sealed)
+            if (text && !note.Sealed)
             {
                 var path = PathOf(note);
-                var text = note.Text;
-                if (text != note.SavedText || !File.Exists(path))
+                var now = note.Text;
+                if (now != note.SavedText || !File.Exists(path))
                 {
-                    if (note.Encrypted) WriteLocked(path, note.Envelope, note.Key, text);
-                    else WriteAtomic(path, Utf8.GetBytes(text));
-                    note.SavedText = text;
+                    if (note.Encrypted) WriteLocked(path, note.Envelope, note.Key, now);
+                    else WriteAtomic(path, Utf8.GetBytes(now));
+                    note.SavedText = now;
                 }
             }
             WriteAtomic(Path.Combine(NotesDir, note.Id + ".json"), ToJson(note.Meta));

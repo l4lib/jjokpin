@@ -12,7 +12,10 @@ namespace JjokPin.Core
         string known;  // 창에 마지막으로 불러왔거나 창에서 받은 메모의 글. 불러오지 않았으면 null
         string window; // 그때 창에 있던 글
 
-        public NoteDraft(Note note) { this.note = note; }
+        readonly Func<Note, bool> shut;
+
+        /// <param name="shut">글을 보이지 않을 메모인지. 그런 메모의 창은 불러온 것으로 치지 않는다.</param>
+        public NoteDraft(Note note, Func<Note, bool> shut) { this.note = note; this.shut = shut; }
 
         /// <summary>창이 지금 메모의 글을 담고 있다.</summary>
         public bool Loaded => !note.Sealed && known != null && known == note.Text;
@@ -24,7 +27,7 @@ namespace JjokPin.Core
         /// <param name="shown">넣고 나서 창에서 다시 읽은 글. 창이 담지 못하는 글자가 있으면 메모의 글과 다를 수 있다.</param>
         public void Load(string shown)
         {
-            known = note.Sealed ? null : note.Text;
+            known = shut(note) ? null : note.Text;
             window = shown;
         }
 
@@ -40,7 +43,7 @@ namespace JjokPin.Core
             return true;
         }
 
-        /// <summary>저장한 뒤 메모를 잠근다. 저장하지 못하면 글을 잃지 않게 열어 두고 false. 잠근 뒤에는 창을 비워야 한다.</summary>
+        /// <summary>저장한 뒤 메모를 잠근다(아직 암호화하지 못한 메모는 창만 가린다). 저장하지 못하면 글을 잃지 않게 열어 두고 false. 잠근 뒤에는 창을 비워야 한다.</summary>
         public bool Seal(string shown, Func<bool> save, Vault vault)
         {
             Take(shown);

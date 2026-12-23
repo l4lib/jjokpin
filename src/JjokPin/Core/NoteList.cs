@@ -25,16 +25,16 @@ namespace JjokPin.Core
         public static bool Matches(string text, string query) =>
             string.IsNullOrWhiteSpace(query) || text.IndexOf(query.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0;
 
-        public const string LockedName = "잠긴 메모", UnfinishedName = "아직 잠그지 못한 메모";
+        public const string LockedName = "잠긴 메모", UnfinishedName = "아직 잠그지 못한 메모", UnfinishedNotice = "이 메모 파일은 아직 암호화되지 않았습니다.";
 
         static bool Hide(Note note, Reveal reveal) => reveal == Reveal.None || note.Encrypted && (note.Sealed || reveal != Reveal.All);
 
-        static string Cover(Note note) => note.Meta.Alias ?? (note.Encrypted ? LockedName : UnfinishedName);
+        public static string Cover(Note note) => note.Meta.Alias ?? (note.Encrypted ? LockedName : UnfinishedName);
 
         public static string Title(Note note, Reveal reveal) => Hide(note, reveal) ? Cover(note) : Title(note.Text);
 
         public static string Preview(Note note, Reveal reveal) => !Hide(note, reveal) ? Preview(note.Text)
-            : note.Encrypted ? "글은 암호로 잠겨 있어요." : "파일은 아직 보통 텍스트예요. 암호를 넣으면 이어서 잠가요.";
+            : note.Encrypted ? "글은 암호로 잠겨 있어요." : UnfinishedNotice + " 암호를 넣으면 이어서 잠급니다.";
 
         public static bool Matches(Note note, string query, Reveal reveal) => Hide(note, reveal) ? Matches(Title(note, reveal), query) : Matches(note.Text, query);
 

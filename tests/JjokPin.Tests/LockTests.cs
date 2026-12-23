@@ -657,9 +657,7 @@ public sealed class LockTests : IDisposable
         var plain = PathIn(Notes, id + ".md");
         File.WriteAllBytes(plain, NotUtf8);
         view = new FakeView { Store = Store(), Vault = Open(Store()), All = Store().LoadAll(), Keep = () => i => false };
-        view.ShowAll();
-        var session = new LockSession(view.Vault, view);
-        session.SetMode(mode);
+        view.Start().SetMode(mode);
         Assert.Equal(NotUtf8, File.ReadAllBytes(plain));
         Assert.Contains("알림 1,0", view.Log); // 이유를 한 번만 알린다
         var left = Store().LoadAll().Single(n => n.Id == id);
@@ -838,8 +836,7 @@ public sealed class LockTests : IDisposable
 
         store = Store();
         var view = new FakeView { Store = store, Vault = Open(store), All = store.LoadAll(), Password = null };
-        view.ShowAll();
-        var session = new LockSession(view.Vault, view);
+        var session = view.Start();
         var plain = view.All.Count(n => !n.Encrypted);
         Assert.InRange(plain, 1, 3);
         void Covered()
@@ -849,13 +846,13 @@ public sealed class LockTests : IDisposable
             {
                 Assert.DoesNotContain(Secret, NoteList.Title(n, session.Reveal) + NoteList.Preview(n, session.Reveal) + NoteList.WindowTitle(n, session.Reveal));
                 Assert.False(NoteList.Matches(n, Secret, session.Reveal)); // 검색으로 글을 알아낼 수도 없다
-                Assert.Equal(!n.Encrypted, NoteList.Preview(n, session.Reveal).Contains("보통 텍스트"));
+                Assert.Equal(!n.Encrypted, NoteList.Preview(n, session.Reveal).Contains("이 메모 파일은 아직 암호화되지 않았습니다"));
             }
         }
         Covered();
         Assert.False(session.UnlockAll()); // 암호 취소
         Assert.Contains("메모 " + (plain + 1) + "개", view.Message); // 휴지통까지 센다
-        Assert.Contains("보통 텍스트", view.Message);
+        Assert.Contains("아직 암호화되지 않았습니다", view.Message);
         Covered();
 
         view.Password = Old;
@@ -866,7 +863,7 @@ public sealed class LockTests : IDisposable
         session.LockNow();
         Covered();
         Assert.True(session.UnlockAll());
-        Assert.DoesNotContain("보통 텍스트", view.Message); // 다 잠갔으면 말하지 않는다
+        Assert.DoesNotContain("암호화되지", view.Message); // 다 잠갔으면 말하지 않는다
         session.LockNow();
         StillLocked(view, LockMode.All, 4);
     }
@@ -930,22 +927,34 @@ public sealed class LockTests : IDisposable
 
         public void Show(Note note)
         {
-            if (!drafts.ContainsKey(note)) drafts[note] = new NoteDraft(note);
+            if (!drafts.ContainsKey(note)) drafts[note] = new NoteDraft(note, n => Shut(n));
             drafts[note].Unload();
-            Box[note] = note.Text.Replace("\r\n", "\n");
+            Box[note] = Shut(note) ? "" : note.Text.Replace("\r\n", "\n");
             drafts[note].Load(Box[note]);
         }
 
         public void ShowAll() { foreach (var n in All) Show(n); }
         public bool Type(Note note, string text) { Box[note] = text; return drafts[note].Take(text); }
-        public void SaveAll() { foreach (var n in All) Store.Save(n); }
+        public Func<Note, bool> Shut = n => n.Sealed;
+        LockSession running;
+        public void Save(Note note) { if (running == null) Store.Save(note); else running.Save(Store, note); }
+        public void SaveAll() { foreach (var n in All) Save(n); }
+        /// <summary>켤 때처럼 LockSession 을 만들고 창을 채운다.</summary>
+        public LockSession Start()
+        {
+            var session = new LockSession(Vault, this);
+            running = session;
+            Shut = session.Shut;
+            ShowAll();
+            return session;
+        }
 
         public List<Note> Notes => All.ToList();
         public void Added(Note note) { All.Add(note); Show(note); }
         public void Seal(Note note)
         {
-            if (!note.Encrypted || note.Sealed) return;
-            if (drafts[note].Seal(Box[note], () => { Store.Save(note); return true; }, Vault)) Show(note);
+            if (Shut(note) && !drafts[note].Loaded || !note.Encrypted && Vault.Mode != LockMode.All) return;
+            if (drafts[note].Seal(Box[note], () => { Save(note); return true; }, Vault)) Show(note);
         }
         public Keyring AskPassword(string title, string message) { Log.Add("암호"); Message = message; return Password == null ? null : Vault.Unlock(Password, Notes); }
         public Keyring CreatePassword() { Log.Add("새 암호"); return Vault.Create(Old, LockMode.Selected); }
@@ -966,8 +975,7 @@ public sealed class LockTests : IDisposable
         foreach (var n in notes) vault.Lock(n, keys);
         store = Store();
         view = new FakeView { Store = store, Vault = Open(store), All = store.LoadAll() };
-        view.ShowAll();
-        return new LockSession(view.Vault, view);
+        return view.Start();
     }
 
     void StillLocked(FakeView view, LockMode mode, int count = 3)
@@ -1128,7 +1136,7 @@ public sealed class LockTests : IDisposable
     public void WindowThatCannotHoldTheText_doesNotChangeItByItself()
     {
         var note = new Note { Text = "앞\0뒤" };
-        var draft = new NoteDraft(note);
+        var draft = new NoteDraft(note, n => n.Sealed);
         draft.Load("앞"); // 창이 담지 못해 잘린 글
         Assert.False(draft.Take("앞"));
         Assert.Equal("앞\0뒤", note.Text);
@@ -1175,6 +1183,166 @@ public sealed class LockTests : IDisposable
         session.LockNow();  // 지금 잠그기, 자동 잠금, 윈도우 잠금, 절전
         view.SaveAll();     // 종료, 윈도우 종료
         Recover(password, 3);
+    }
+
+    // ── 확인 창을 띄워 둔 사이 자동 잠금이 도는 경우 ──
+
+    [Theory]
+    [InlineData(LockMode.Off, true, true)]
+    [InlineData(LockMode.Off, true, false)]
+    [InlineData(LockMode.Off, false, true)]
+    [InlineData(LockMode.Off, false, false)]
+    [InlineData(LockMode.Selected, true, true)]
+    [InlineData(LockMode.Selected, true, false)]
+    [InlineData(LockMode.Selected, false, true)]
+    [InlineData(LockMode.Selected, false, false)]
+    public void AutoLockWhileConfirming_keepsAllText(LockMode mode, bool cancelledAtStart, bool yes)
+    {
+        FakeView view;
+        var session = Session(LockMode.All, out view);
+        if (cancelledAtStart) { view.Password = null; Assert.False(session.UnlockAll()); view.Password = Old; }
+        else { Assert.True(session.UnlockAll()); session.LockNow(); }
+        view.SaveAll();
+        view.Keep = () => i => false;
+        view.Confirm = () => { session.LockNow(); view.SaveAll(); return yes; };
+        session.SetMode(mode);
+        session.LockNow();
+        view.SaveAll();
+        Assert.Equal(mode == LockMode.Off && yes ? LockMode.Off : LockMode.All, Open(Store()).Mode); // 끌 때는 확인이 암호보다 먼저다
+        Recover(Old, 3);
+    }
+
+    // ── 잠긴 파일은 새 파일에 같은 글이 있을 때만 지운다 ──
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("다른 글")]
+    public void Unprotect_keepsLockedFile_whenTheNewFileDiffers(string written)
+    {
+        var store = Store();
+        var a = Add(store, Body(0));
+        var vault = Open(store);
+        vault.Lock(a, vault.Create(Old, LockMode.Selected));
+        var before = File.ReadAllBytes(PathIn(Notes, a.Id + ".locked"));
+        // 임시 파일을 확인한 뒤, 바꿔 넣기 직전에 내용이 바뀐 것을 흉내 낸다
+        store.BeforeDisk = what => { if (what == "replace " + a.Id + ".md") File.WriteAllText(PathIn(Notes, a.Id + ".md.tmp"), written); };
+        Assert.Contains(a.Id + ".locked", Assert.Throws<IOException>(() => vault.Unprotect(a)).Message);
+        Assert.Equal(before, File.ReadAllBytes(PathIn(Notes, a.Id + ".locked")));
+        Recover(Old, 1);
+    }
+
+    [Fact]
+    public void Unprotect_keepsLockedFile_whenMemoryOrNoteIsEmptyOrDiffers()
+    {
+        var store = Store();
+        var a = Add(store, Body(0));
+        var vault = Open(store);
+        vault.Lock(a, vault.Create(Old, LockMode.Selected));
+        var before = File.ReadAllBytes(PathIn(Notes, a.Id + ".locked"));
+        a.Text = ""; // 메모리의 글이 지워진 경우
+        Assert.Contains("빈 글", Assert.Throws<IOException>(() => vault.Unprotect(a)).Message);
+        a.Text = a.SavedText = "디스크와 다른 글";
+        Assert.Throws<IOException>(() => vault.Unprotect(a));
+        Assert.Equal(before, File.ReadAllBytes(PathIn(Notes, a.Id + ".locked")));
+        Assert.False(File.Exists(PathIn(Notes, a.Id + ".md")));
+        Recover(Old, 1);
+    }
+
+    // ── 끊긴 전체 잠금: 아직 암호화하지 못한 메모의 창 ──
+
+    /// <summary>메모 하나만 잠그고 꺼진 뒤 다시 켠 상태.</summary>
+    LockSession Interrupted(out FakeView view, out Dictionary<string, byte[]> plain)
+    {
+        root = NewRoot();
+        var store = Store();
+        for (var i = 0; i < 3; i++) Add(store, Body(i));
+        var vault = Open(store);
+        var keys = vault.Create(Old, LockMode.All);
+        vault.Lock(store.LoadAll()[0], keys);
+        plain = Directory.GetFiles(Notes, "*.md").ToDictionary(f => f, File.ReadAllBytes);
+        Assert.Equal(2, plain.Count);
+        store = Store();
+        view = new FakeView { Store = store, Vault = Open(store), All = store.LoadAll() };
+        return view.Start();
+    }
+
+    [Fact]
+    public void CoveredWindow_cancelRaiseCancelQuit_leavesFilesAlone()
+    {
+        FakeView view; Dictionary<string, byte[]> plain;
+        var session = Interrupted(out view, out plain);
+        var disk = new List<string>();
+        view.Store.BeforeDisk = disk.Add;
+        void Covered()
+        {
+            foreach (var n in view.All)
+            {
+                Assert.Equal("", view.Box[n]);
+                Assert.False(view.Type(n, ""));
+                Assert.False(view.Type(n, "가려진 창에 들어온 글"));
+                view.Show(n);
+            }
+            view.SaveAll();
+            Assert.DoesNotContain(disk, d => !d.Contains(".json"));
+            foreach (var f in plain) Assert.Equal(f.Value, File.ReadAllBytes(f.Key));
+        }
+        Covered();
+        view.Password = null;
+        Assert.False(session.UnlockAll()); // 시작 암호 취소
+        Covered();
+        foreach (var n in view.All) { n.Meta.Hidden = false; view.Save(n); } // 목록에서 눌러 앞으로 가져오기
+        Assert.False(session.UnlockAll()); // 가려진 창을 눌렀다가 다시 취소
+        Covered();
+        session.LockNow();
+        Covered();
+        view.SaveAll(); // 종료
+
+        // 가려진 동안에는 지워진 파일을 다시 만들지도 않는다
+        var gone = plain.Keys.First();
+        File.Delete(gone);
+        view.SaveAll();
+        Assert.False(File.Exists(gone));
+        File.WriteAllBytes(gone, plain[gone]);
+        Recover(Old, 3);
+        NoPlaintext(root);
+    }
+
+    [Fact]
+    public void CoveredWindow_password_finishesAndShowsText()
+    {
+        FakeView view; Dictionary<string, byte[]> plain;
+        var session = Interrupted(out view, out plain);
+        Assert.True(session.UnlockAll());
+        Assert.All(view.All, n => Assert.True(n.Encrypted && view.Box[n].Contains(Secret)));
+        Assert.True(view.Type(view.All[1], view.Box[view.All[1]] + "!"));
+        session.LockNow();
+        NoPlaintext(root);
+        Recover(Old, 3, i => i == 1 ? Body(1) + "!" : Body(i));
+    }
+
+    [Fact]
+    public void CoveredWindow_whenLockingFails_keepsPlainFile_andCoversAgain()
+    {
+        FakeView view; Dictionary<string, byte[]> plain;
+        var session = Interrupted(out view, out plain);
+        var broken = view.All[1];
+        var path = PathIn(Notes, broken.Id + ".md");
+        view.Store.BeforeDisk = what => { if (what.Contains(broken.Id + ".locked")) throw new IOException("디스크 오류"); };
+        Assert.True(session.UnlockAll());
+        Assert.Contains("알림 1,0", view.Log);
+        Assert.Equal(plain[path], File.ReadAllBytes(path));
+        Assert.False(File.Exists(PathIn(Notes, broken.Id + ".locked")));
+        Assert.True(view.Type(broken, "고친 글")); // 암호를 넣었으므로 보고 고칠 수 있다
+        session.LockNow(); // 고친 글을 저장한 뒤에 가린다
+        Assert.Equal("고친 글", File.ReadAllText(path));
+        Assert.Equal("", view.Box[broken]);
+        Assert.False(view.Type(broken, ""));
+        view.SaveAll();
+        Assert.Equal("고친 글", File.ReadAllText(path));
+        view.Store.BeforeDisk = null;
+        Assert.True(session.UnlockAll());
+        NoPlaintext(root, "고친 글");
+        Recover(Old, 3, i => i == 1 ? "고친 글" : Body(i));
     }
 
     [Fact]

@@ -38,7 +38,7 @@ namespace JjokPin
     sealed class LockPanel : Control
     {
         static readonly Font Strong = new Font("Malgun Gothic", 10.5f, FontStyle.Bold), Small = new Font("Malgun Gothic", 9f);
-        string title = NoteList.LockedName;
+        string title = NoteList.LockedName, notice;
 
         public LockPanel()
         {
@@ -48,10 +48,11 @@ namespace JjokPin
             AccessibleRole = AccessibleRole.PushButton;
         }
 
-        public void SetTitle(string text)
+        public void SetTitle(string text, string below)
         {
             title = text;
-            AccessibleName = text + ", 누르면 암호를 묻습니다";
+            notice = below;
+            AccessibleName = text + (below == null ? "" : ", " + below) + ", 누르면 암호를 묻습니다";
             Invalidate();
         }
 
@@ -68,14 +69,22 @@ namespace JjokPin
             const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
             // 작은 메모에서는 안내, 이름 순서로 뺀다
             int icon = Menus.S(34), name = Strong.Height + Menus.S(8), hint = Small.Height + Menus.S(4);
+            // 아직 암호화되지 않았다는 말은 자르지 않고 줄을 바꿔 보인다
+            const TextFormatFlags wrap = TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+            var tall = notice == null ? 0 : TextRenderer.MeasureText(g, notice, Small, new Size(Width, int.MaxValue), wrap).Height + Menus.S(4);
+            if (tall > 0 && Height < icon + name + tall) icon = 0; // 자리가 모자라면 그림부터 뺀다
+            hint += tall;
+            var showNotice = tall > 0 && Height >= icon + name + tall;
             var showHint = Height >= icon + name + hint;
             var showName = Height >= icon + name;
             if (!showName) icon = Math.Min(icon, Math.Max(Menus.S(12), Height - Menus.S(4)));
-            var y = Math.Max(0, (Height - icon - (showName ? name : 0) - (showHint ? hint : 0)) / 2);
-            Padlock.Draw(g, new RectangleF((Width - icon) / 2f, y, icon, icon), ForeColor);
+            var y = Math.Max(0, (Height - icon - (showName ? name : 0) - (showHint ? hint : showNotice ? tall : 0)) / 2);
+            if (icon > 0) Padlock.Draw(g, new RectangleF((Width - icon) / 2f, y, icon, icon), ForeColor);
             y += icon + Menus.S(8);
             if (showName) TextRenderer.DrawText(g, title, Strong, new Rectangle(0, y, Width, Strong.Height), ForeColor, flags);
             y += Strong.Height + Menus.S(4);
+            if (showNotice) TextRenderer.DrawText(g, notice, Small, new Rectangle(0, y, Width, tall), ForeColor, wrap);
+            y += tall;
             if (showHint) TextRenderer.DrawText(g, "누르면 암호를 묻습니다", Small, new Rectangle(0, y, Width, Small.Height), ForeColor, flags);
         }
     }

@@ -213,14 +213,21 @@ namespace JjokPin.Core
             if (!note.Encrypted) return;
             if (note.Sealed) throw new InvalidOperationException("먼저 잠금을 풀어야 합니다.");
             var plain = Path.Combine(store.NotesDir, note.Id + NoteStore.Plain);
+            if (note.Text.Length == 0) throw new IOException("빈 글이라 잠긴 파일을 지우지 않고 남겼습니다. 필요 없는 메모면 삭제해 주세요: " + note.Id + NoteStore.Locked);
             // 시작할 때 없던 파일도 그사이 생길 수 있으므로 디스크를 직접 본다
             RefuseOtherText(plain, note.Text);
             RefuseOtherText(plain + ".tmp", note.Text);
             store.Save(note);
             var locked = store.PathOf(note);
-            var data = NoteStore.Utf8.GetBytes(note.Text);
-            store.WriteAtomic(plain, data, written => { if (!written.SequenceEqual(data)) throw new IOException("쓴 파일을 다시 읽어 보니 글이 달랐습니다. 잠긴 파일은 그대로 두었습니다."); });
-            if (!File.ReadAllBytes(plain).SequenceEqual(data)) throw new IOException("쓴 파일을 다시 읽어 보니 글이 달랐습니다. 잠긴 파일은 그대로 두었습니다.");
+            // 메모리의 글이 아니라 잠긴 파일에 든 글을 옮기고, 쓴 파일을 다시 열어 그 글과 같을 때만 잠긴 파일을 지운다
+            byte[] data;
+            if (!LockFile.OpenBody(File.ReadAllBytes(locked), note.Key, out data) || !data.SequenceEqual(NoteStore.Utf8.GetBytes(note.Text))) throw Differs(note);
+            store.WriteAtomic(plain, data, written => { if (!written.SequenceEqual(data)) throw Differs(note); });
+            if (!File.ReadAllBytes(plain).SequenceEqual(data))
+            {
+                store.Delete(plain); // 방금 쓴 잘못된 파일이다. 있던 글은 위에서 잠긴 파일에 들어 있음을 확인했다
+                throw Differs(note);
+            }
             File.SetLastWriteTime(plain, note.Modified);
             DeleteOriginal(locked, plain, null);
             note.Encrypted = false;
@@ -228,6 +235,8 @@ namespace JjokPin.Core
             note.Meta.Alias = null;
             store.Save(note);
         }
+
+        static IOException Differs(Note note) => new IOException("보통 파일로 쓴 글이 잠긴 파일의 글과 달라 잠긴 파일을 남겼습니다: " + note.Id + NoteStore.Locked);
 
         // 원본을 지우지 못하면 새로 만든 쪽을 치워 처음 상태로 돌아간다
         void DeleteOriginal(string original, string copy, Action before)

@@ -41,6 +41,15 @@ namespace JjokPin.Core
         /// <summary>전체 잠금을 풀기 전에는 아직 암호화하지 못한 메모의 글도 가린다.</summary>
         public Reveal Reveal => vault.Mode != LockMode.All ? Reveal.Plain : Ring != null ? Reveal.All : Reveal.None;
 
+        /// <summary>
+        /// 창에 글을 보이지 않고 저장도 하지 않을 메모: 잠긴 메모와, 전체 잠금을 풀기 전의 아직 암호화하지 못한 메모.
+        /// 저장하지 못한 글이 있으면 잃지 않게 열어 둔다.
+        /// </summary>
+        public bool Shut(Note note) => note.Sealed || !note.Encrypted && Reveal == Reveal.None && note.Text == note.SavedText;
+
+        /// <summary>메모를 저장한다. 가려진 메모는 모양만 저장하고 글 파일은 건드리지 않는다.</summary>
+        public void Save(NoteStore store, Note note) => store.Save(note, !Shut(note));
+
         public LockSession(Vault vault, ILockView view) { this.vault = vault; this.view = view; }
 
         /// <summary>푼 메모를 모두 다시 잠근다. 저장하지 못한 메모는 글을 잃지 않게 풀어 둔 채 다음에 다시 잠근다.</summary>
@@ -75,7 +84,7 @@ namespace JjokPin.Core
             if (Ring != null) return true;
             var left = vault.PlainLeft;
             var keys = view.AskPassword("쪽핀 잠금 풀기", "모든 메모의 잠금을 풉니다." + (left == 0 ? "" :
-                "\n메모 " + left + "개는 잠그지 못해 파일이 아직 보통 텍스트입니다.\n암호를 넣으면 이어서 잠급니다."));
+                "\n메모 " + left + "개의 파일은 아직 암호화되지 않았습니다.\n암호를 넣으면 이어서 잠급니다."));
             if (keys == null) return false;
             Ring = keys;
             var failed = Finish(keys);
