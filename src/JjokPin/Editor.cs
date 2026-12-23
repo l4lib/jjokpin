@@ -8,7 +8,7 @@ using System.Windows.Forms;
 namespace JjokPin
 {
     /// <summary>
-    /// 메모 글 상자: 첫 줄은 굵고 크게, 스크롤 막대는 필요할 때만. 붙여넣기는 글자만.
+    /// 메모 글 상자: 마크다운이 없는 첫 줄은 굵고 크게, 스크롤 막대는 필요할 때만. 붙여넣기는 글자만.
     /// 마크다운(굵게·제목·목록·체크 칸 등)은 글자를 그대로 둔 채 입력하는 자리에서 바로 꾸며 보여 준다(기호는 흐리게).
     /// </summary>
     sealed class NoteEditor : RichTextBox
@@ -162,7 +162,7 @@ namespace JjokPin
             {
                 var text = Text;
                 lines = text.Count(c => c == '\n');
-                var first = text.IndexOf('\n');
+                var runs = Markdown.Parse(text);
                 SelectAll();
                 SelectionFont = bodyFont;
                 SelectionColor = ForeColor; // 이미 있는 글에도 테마 글자색을 입힌다
@@ -170,12 +170,15 @@ namespace JjokPin
                 format.cbSize = Marshal.SizeOf(typeof(ParaFormat2));
                 using (var g = CreateGraphics()) format.dyLineSpacing = (int)(linePixels * 1440 / g.DpiY);
                 SendMessage(Handle, 0x447, IntPtr.Zero, ref format); // EM_SETPARAFORMAT: 줄 간격
-                Select(0, first < 0 ? text.Length : first);
-                SelectionFont = titleFont;
-                format.dwMask = 0x80; // 제목 아래를 조금 더 띄운다
-                format.dySpaceAfter = 75;
-                SendMessage(Handle, 0x447, IntPtr.Zero, ref format);
-                ApplyMarkdown(text, format);
+                if (runs.Count > 0 && (runs[0].Style & MdStyle.Title) != 0)
+                {
+                    Select(0, runs[0].Length);
+                    SelectionFont = titleFont;
+                    format.dwMask = 0x80; // 제목 아래를 조금 더 띄운다
+                    format.dySpaceAfter = 75;
+                    SendMessage(Handle, 0x447, IntPtr.Zero, ref format);
+                }
+                ApplyMarkdown(text, runs, format);
                 Select(start, length);
                 if (text.Length == 0) SelectionFont = titleFont;
             }
@@ -213,13 +216,12 @@ namespace JjokPin
         }
 
         // 마크다운 구간마다 굵기·기울임·취소선·글꼴·크기·색을 입힌다. 글자는 건드리지 않는다.
-        void ApplyMarkdown(string text, ParaFormat2 format)
+        void ApplyMarkdown(string text, System.Collections.Generic.List<MdRun> runs, ParaFormat2 format)
         {
             var soft = Soft();
-            foreach (var run in Markdown.Parse(text))
+            foreach (var run in runs)
             {
                 var style = run.Style;
-                var title = (style & MdStyle.Title) != 0;
                 uint mask = 0, effects = 0;
                 var height = 0;
                 string face = null;
@@ -228,7 +230,7 @@ namespace JjokPin
                 if ((style & (MdStyle.Strike | MdStyle.Done)) != 0) { mask |= CfmStrike; effects |= CfeStrike; }
                 // 고정폭 글꼴(Consolas)에는 한글이 없으므로, 영문·숫자·기호뿐인 구간에만 쓴다
                 if ((style & MdStyle.Code) != 0 && AsciiOnly(text, run.Start, run.Length)) { mask |= CfmFace; face = "Consolas"; }
-                if (run.Heading > 0 && !title)
+                if (run.Heading > 0)
                 {
                     mask |= CfmBold | CfmSize; effects |= CfeBold;
                     height = (int)Math.Round(bodyFont.SizeInPoints * 20f * HeadingScale[run.Heading]);
@@ -239,7 +241,7 @@ namespace JjokPin
                     Select(run.Start, run.Length);
                     SelectionColor = soft;
                 }
-                if (run.Heading > 0 && !title)
+                if (run.Heading > 0)
                 {
                     var heading = format;
                     heading.dwMask = 0x100;
@@ -255,7 +257,7 @@ namespace JjokPin
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (e.Button != MouseButtons.Left || SelectionLength != 0 || TextLength == 0) return;
+            if (ReadOnly || e.Button != MouseButtons.Left || SelectionLength != 0 || TextLength == 0) return;
             var caret = SelectionStart;
             var text = Text;
             var box = Markdown.CheckboxAt(text, caret);
@@ -268,13 +270,23 @@ namespace JjokPin
         /// <summary>복사하거나 잘라낸다. 잠금 메모에서는 비밀 글로 다룬다.</summary>
         public void CopyText(bool cut)
         {
+            cut &= !ReadOnly;
             if (!Secret) { if (cut) Cut(); else Copy(); return; }
             if (SelectionLength > 0 && SecretClipboard.Copy(SelectedText) && cut) SelectedText = "";
         }
 
+        /// <summary>스크롤 막대 값(픽셀)으로 옮긴다.</summary>
+        public void ScrollTo(int y)
+        {
+            var at = Point.Empty;
+            SendMessage(Handle, 0x4DD, IntPtr.Zero, ref at); // EM_GETSCROLLPOS
+            at.Y = y;
+            SendMessage(Handle, 0x4DE, IntPtr.Zero, ref at); // EM_SETSCROLLPOS
+        }
+
         public void PastePlain()
         {
-            if (Clipboard.ContainsText()) SelectedText = Clipboard.GetText().Replace("\r\n", "\n").Replace('\v', '\n');
+            if (!ReadOnly && Clipboard.ContainsText()) SelectedText = Clipboard.GetText().Replace("\r\n", "\n").Replace('\v', '\n');
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -282,6 +294,7 @@ namespace JjokPin
             if (keyData == (Keys.Control | Keys.V) || keyData == (Keys.Shift | Keys.Insert)) { PastePlain(); return true; }
             if (Secret && (keyData == (Keys.Control | Keys.C) || keyData == (Keys.Control | Keys.Insert))) { CopyText(false); return true; }
             if (Secret && (keyData == (Keys.Control | Keys.X) || keyData == (Keys.Shift | Keys.Delete))) { CopyText(true); return true; }
+            if (ReadOnly && (keyData & Keys.KeyCode) == Keys.Enter) return true; // 아래의 SelectedText 는 읽기 전용이어도 글을 바꾼다
             // Shift+Enter 는 윈도우에서 줄바꿈이 아닌 문자(VT)를 넣어 저장할 때 줄이 합쳐진다
             if (keyData == (Keys.Shift | Keys.Enter)) { SelectedText = "\n"; return true; }
             // 목록(-, 1., - [ ]) 줄 끝에서 Enter 를 치면 다음 항목 기호를 넣고, 빈 항목에서 치면 목록을 끝낸다

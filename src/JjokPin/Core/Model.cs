@@ -61,6 +61,9 @@ namespace JjokPin.Core
         /// <summary>잠금을 푼 동안에만 있는 이 메모의 키. 마스터 암호나 다른 메모의 키가 아니다.</summary>
         internal byte[] Key, Envelope;
 
+        /// <summary>글자 형식을 알 수 없는 .md. 보이는 글이 실제와 다를 수 있어 고치지 못하게 하고, 글 파일에 손대지 않는다.</summary>
+        public bool ReadOnly { get; internal set; }
+
         public string Id;
         public string Text = "";
         /// <summary>디스크에 있다고 알고 있는 글. 같으면 .md 를 다시 쓰지 않아 다른 편집기로 고친 내용을 덮지 않는다.</summary>

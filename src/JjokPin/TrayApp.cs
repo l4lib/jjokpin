@@ -74,7 +74,9 @@ namespace JjokPin
             if (!RegisterHotkey(settings.Hotkey))
                 Balloon("단축키 " + settings.Hotkey + " 를 쓸 수 없습니다. 다른 프로그램이 쓰고 있을 수 있습니다. 설정에서 바꿔 주세요.");
 
+            var rescued = vault.Mode == LockMode.All ? 0 : store.Rescue();
             foreach (var note in store.LoadAll()) Open(note);
+            if (rescued > 0) Balloon("지난번에 저장하다 멈춘 글 " + rescued + "개를 메모로 되살렸습니다. 원래 메모는 그대로 있습니다.");
             if (forms.Count == 0 && vault.Mode != LockMode.All) NewNote();
 
             showWait = ThreadPool.RegisterWaitForSingleObject(showSignal,

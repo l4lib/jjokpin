@@ -19,7 +19,7 @@ namespace JjokPin.Core
         Done = 64,
         /// <summary>[ ] 또는 [x] 칸.</summary>
         Box = 128,
-        /// <summary>첫 줄(제목).</summary>
+        /// <summary>마크다운이 없는 첫 줄. 메모의 제목처럼 크고 굵게 보인다. 마크다운이 있으면 다른 줄과 똑같이 꾸민다.</summary>
         Title = 256,
     }
 
@@ -57,33 +57,31 @@ namespace JjokPin.Core
             var heading = new byte[text.Length];
             var inFence = false;
             var offset = 0;
-            var first = true;
             while (offset <= text.Length)
             {
                 var end = text.IndexOf('\n', offset);
                 if (end < 0) end = text.Length;
                 var line = text.Substring(offset, end - offset);
                 if (line.EndsWith("\r")) line = line.Substring(0, line.Length - 1);
-                ParseLine(line, offset, first, ref inFence, styles, heading);
-                first = false;
+                ParseLine(line, offset, ref inFence, styles, heading);
+                if (offset == 0 && Array.TrueForAll(styles, s => s == MdStyle.None)) Mark(styles, 0, line.Length, MdStyle.Title);
                 offset = end + 1;
             }
             return Coalesce(styles, heading);
         }
 
-        static void ParseLine(string line, int at, bool title, ref bool inFence, MdStyle[] styles, byte[] heading)
+        static void ParseLine(string line, int at, ref bool inFence, MdStyle[] styles, byte[] heading)
         {
-            if (title) Mark(styles, at, line.Length, MdStyle.Title);
             if (line.Length == 0) return;
 
             var fence = FenceRe.Match(line);
-            if (!title && fence.Success)
+            if (fence.Success)
             {
                 inFence = !inFence;
                 Mark(styles, at, line.Length, MdStyle.Marker | MdStyle.Code);
                 return;
             }
-            if (!title && inFence) { Mark(styles, at, line.Length, MdStyle.Code); return; }
+            if (inFence) { Mark(styles, at, line.Length, MdStyle.Code); return; }
 
             var start = 0;
             var h = HeadingRe.Match(line);
@@ -91,13 +89,10 @@ namespace JjokPin.Core
             {
                 Mark(styles, at, h.Length, MdStyle.Marker);
                 start = h.Length;
-                if (!title)
-                {
-                    for (var i = 0; i < line.Length; i++) heading[at + i] = (byte)h.Groups[1].Length;
-                    Mark(styles, at + start, line.Length - start, MdStyle.Bold);
-                }
+                for (var i = 0; i < line.Length; i++) heading[at + i] = (byte)h.Groups[1].Length;
+                Mark(styles, at + start, line.Length - start, MdStyle.Bold);
             }
-            else if (!title)
+            else
             {
                 var q = QuoteRe.Match(line);
                 if (q.Success)
@@ -138,7 +133,7 @@ namespace JjokPin.Core
             {
                 var end = text.IndexOf('\n', offset);
                 if (end < 0 || end >= lineStart) break;
-                if (offset > 0 && FenceRe.IsMatch(text.Substring(offset, end - offset))) inFence = !inFence;
+                if (FenceRe.IsMatch(text.Substring(offset, end - offset))) inFence = !inFence;
                 offset = end + 1;
             }
             return inFence;
@@ -209,12 +204,22 @@ namespace JjokPin.Core
             return runs;
         }
 
+        /// <summary>한 줄에서 꾸밈 기호를 뺀 글(목록에 보여 줄 제목). 번호 목록의 번호는 남긴다. 기호뿐인 줄은 그대로 돌려준다.</summary>
+        public static string Plain(string line)
+        {
+            var plain = line.ToCharArray();
+            foreach (var run in Parse(line))
+                if ((run.Style & (MdStyle.Marker | MdStyle.Box)) != 0 && !char.IsDigit(line.Substring(run.Start, run.Length).TrimStart()[0]))
+                    for (var i = run.Start; i < run.Start + run.Length; i++) plain[i] = '\0';
+            var text = new string(plain).Replace("\0", "").Trim();
+            return text.Length == 0 ? line : text;
+        }
+
         /// <summary>index 위치의 글자가 체크 칸([ ] 또는 [x])이면 그 칸이 시작하는 위치, 아니면 -1.</summary>
         public static int CheckboxAt(string text, int index)
         {
             if (index < 0 || index > text.Length) return -1;
             var lineStart = index == 0 ? 0 : text.LastIndexOf('\n', index - 1) + 1;
-            if (lineStart == 0) return -1; // 첫 줄은 제목
             var lineEnd = text.IndexOf('\n', lineStart);
             if (lineEnd < 0) lineEnd = text.Length;
             if (InFenceAt(text, lineStart)) return -1;
@@ -244,7 +249,6 @@ namespace JjokPin.Core
         {
             clear = false; clearStart = 0; clearLength = 0;
             var lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
-            if (lineStart == 0) return null; // 첫 줄은 제목
             var lineEnd = text.IndexOf('\n', lineStart);
             if (lineEnd < 0) lineEnd = text.Length;
             if (caret != lineEnd) return null;

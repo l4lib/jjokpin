@@ -62,6 +62,7 @@ namespace JjokPin
             };
             empty = new Label { Font = small, ForeColor = Muted, TextAlign = ContentAlignment.MiddleCenter, Location = list.Location, Size = list.Size, Visible = false };
             Controls.AddRange(new Control[] { search, hidden, empty, list });
+            new DarkScroll(list, at => list.TopIndex = at);
             var close = MakeButton("닫기", DialogResult.Cancel, w - Px(118), h - Px(65), 82, Theme.P.Button, Theme.P.Text);
             close.Click += (s, e) => Close();
             CancelButton = close;

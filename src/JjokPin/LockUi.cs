@@ -350,6 +350,7 @@ namespace JjokPin
             list = new CheckedListBox { BorderStyle = BorderStyle.None, CheckOnClick = true, IntegralHeight = false, Font = item, BackColor = BackColor, ForeColor = Ink, Location = new Point(Px(40), Px(122)), Size = new Size(ClientSize.Width - Px(80), ClientSize.Height - Px(212)), AccessibleName = "잠근 채로 둘 메모" };
             foreach (var name in names) list.Items.Add(name, true);
             Controls.Add(list);
+            new DarkScroll(list, at => list.TopIndex = at);
             AcceptButton = MakeButton("확인", DialogResult.OK, ClientSize.Width - Px(112), ClientSize.Height - Px(58), 82, Theme.P.Accent, Theme.P.AccentText);
             CancelButton = MakeButton("취소", DialogResult.Cancel, ClientSize.Width - Px(202), ClientSize.Height - Px(58), 82, Theme.P.Button, Theme.P.Text);
             if (list.Items.Count > 0) list.SelectedIndex = 0;

@@ -11,6 +11,7 @@ namespace JjokPin
         readonly TrayApp app;
         public Note Note { get; }
         readonly NoteEditor box;
+        readonly DarkScroll scroll;
         readonly PassThroughPanel header, body;
         readonly LockPanel locked = new LockPanel { Dock = DockStyle.Fill, Visible = false };
         readonly System.Diagnostics.Stopwatch sinceUse = System.Diagnostics.Stopwatch.StartNew();
@@ -43,7 +44,7 @@ namespace JjokPin
             MinimumSize = new Size(Px(NoteMeta.MinWidth), Px(NoteMeta.MinHeight)); // 단추도 배율만큼 커진다
             Icon = app.AppIcon;
 
-            box = new NoteEditor { Dock = DockStyle.Fill, Text = note.Text.Replace("\r\n", "\n") };
+            box = new NoteEditor { Dock = DockStyle.Fill, Text = note.Text.Replace("\r\n", "\n"), ReadOnly = note.ReadOnly };
             header = new PassThroughPanel { Dock = DockStyle.Top, Height = Px(40) };
             body = new PassThroughPanel { Dock = DockStyle.Fill, Padding = new Padding(Px(21), Px(16), Px(10), Px(8)) };
             var tips = new ToolTip();
@@ -70,9 +71,16 @@ namespace JjokPin
                     using (var edge = new Pen(Theme.Rgb(0x1E2A44), Px(1))) e.Graphics.DrawEllipse(edge, circle);
                     left += Px(15);
                 }
-                TextRenderer.DrawText(e.Graphics, "쪽핀 · " + Math.Round(Note.Meta.Opacity * 100) + "%", headerFont,
-                    new Rectangle(left, 0, Math.Max(0, pin.Left - left), header.Height - 1), pin.Soft,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+                var room = new Rectangle(left, 0, Math.Max(0, pin.Left - left), header.Height - 1);
+                // 좁은 메모에서는 "쪽핀 ·…" 처럼 잘리지 않게 짧은 말로 바꾼다
+                var percent = Math.Round(Note.Meta.Opacity * 100) + "%";
+                foreach (var caption in Note.ReadOnly ? new[] { "글자 형식을 몰라 고칠 수 없음", "읽기 전용" } : new[] { "쪽핀 · " + percent, percent })
+                {
+                    if (TextRenderer.MeasureText(e.Graphics, caption, headerFont, Size.Empty, TextFormatFlags.NoPadding).Width > room.Width) continue;
+                    TextRenderer.DrawText(e.Graphics, caption, headerFont, room, pin.Soft, flags);
+                    break;
+                }
             };
 
             header.Paint += (s, e) =>
@@ -82,6 +90,7 @@ namespace JjokPin
 
             body.Controls.Add(box);
             body.Controls.Add(locked);
+            scroll = new DarkScroll(box, box.ScrollTo);
             locked.Click += (s, e) => app.UnlockNote(this);
             Controls.Add(body);
             Controls.Add(header);
@@ -317,6 +326,7 @@ namespace JjokPin
             pin.AccessibleName = Note.Meta.TopMost ? "항상 위 고정 해제" : "항상 위에 고정";
             foreach (var b in new[] { pin, more, close }) { b.Ink = ink; b.Soft = soft; b.Invalidate(); }
             Theme.ScrollBars(box);
+            scroll.Sync();
             header.Invalidate();
         }
 

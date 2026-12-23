@@ -757,6 +757,86 @@ public sealed class LockTests : IDisposable
     [Theory]
     [InlineData(LockMode.All)]
     [InlineData(LockMode.Selected)]
+    public void CutOffLeftover_isLockedOnce_andNotReportedAgain(LockMode mode)
+    {
+        var store = Store();
+        var notes = new List<Note> { Add(store, Body(0)), Add(store, Body(1)) };
+        var vault = Open(store);
+        var keys = vault.Create(Old, mode);
+        foreach (var n in notes) vault.Lock(n, keys);
+        var cut = Encoding.UTF8.GetBytes(Secret + "9 끝");
+        File.WriteAllBytes(PathIn(Notes, notes[0].Id + ".md.tmp"), cut.Take(cut.Length - 1).ToArray());
+        File.WriteAllBytes(PathIn(Notes, notes[1].Id + ".md.tmp"), new byte[] { 0xEA, 0xB0 }); // 반쪽 글자뿐
+        Assert.Empty(vault.Finish(keys, notes));
+        Assert.Empty(vault.Finish(keys, notes));
+        Assert.Equal(0, vault.PlainLeft);
+        NoPlaintext(root);
+        Assert.Equal(new[] { Body(0), Body(1), Secret + "9 " }.OrderBy(x => x, StringComparer.Ordinal), Texts(Store(), Open(Store()), Old));
+    }
+
+    /// <summary>켜 둔 동안 누가 같은 이름의 .locked 를 넣었을 때. 다른 글, 다른 암호, 깨진 파일 모두 덮지 않는다.</summary>
+    [Theory]
+    [InlineData("other text")]
+    [InlineData("other password")]
+    [InlineData("broken")]
+    public void Lock_neverOverwritesALockedFilePutThereMeanwhile(string kind)
+    {
+        var store = Store();
+        var note = Add(store, Body(0));
+        var vault = Open(store);
+        var keys = vault.Create(Old, LockMode.Selected);
+        var outside = MasterKey.Create(kind == "other password" ? New : Old, Fast);
+        var mine = kind == "other text" ? keys.Current : outside;
+        var key = LockFile.Random(32);
+        var put = kind == "broken" ? new byte[] { 1, 2, 3 } : LockFile.Seal(LockFile.Wrap(LockFile.NoteKind, mine, key), key, Encoding.UTF8.GetBytes(Body(5)));
+        var locked = PathIn(Notes, note.Id + ".locked");
+        File.WriteAllBytes(locked, put);
+        Assert.Contains(note.Id + ".locked", Assert.Throws<IOException>(() => vault.Lock(note, keys)).Message);
+        Assert.False(note.Encrypted);
+        Assert.Equal(put, File.ReadAllBytes(locked));
+        Assert.Equal(Body(0), File.ReadAllText(PathIn(Notes, note.Id + ".md")));
+
+        // 다시 켜고 암호를 넣으면 둘로 나뉘고 둘 다 남는다
+        var again = Store();
+        var notes = again.LoadAll();
+        var reopened = Open(again);
+        Assert.Empty(reopened.Finish(reopened.Unlock(Old), notes));
+        Assert.Equal(put, File.ReadAllBytes(locked));
+        Assert.Equal(Body(0), Assert.Single(notes, n => !n.Encrypted).Text);
+    }
+
+    [Fact]
+    public void Lock_goesOnWhenTheLockedFileAlreadyHoldsTheSameText()
+    {
+        var store = Store();
+        var note = Add(store, Body(0));
+        var vault = Open(store);
+        var keys = vault.Create(Old, LockMode.Selected);
+        var key = LockFile.Random(32);
+        File.WriteAllBytes(PathIn(Notes, note.Id + ".locked"), LockFile.Seal(LockFile.Wrap(LockFile.NoteKind, keys.Current, key), key, Encoding.UTF8.GetBytes(Body(0))));
+        vault.Lock(note, keys);
+        Assert.True(note.Encrypted);
+        NoPlaintext(root);
+        Assert.Equal(new[] { Body(0) }, Texts(Store(), Open(Store()), Old));
+    }
+
+    [Fact]
+    public void Lock_neverOverwritesALockedFileThatAppearsAtTheLastMoment()
+    {
+        var store = Store();
+        var note = Add(store, Body(0));
+        var vault = Open(store);
+        var keys = vault.Create(Old, LockMode.Selected);
+        var locked = PathIn(Notes, note.Id + ".locked");
+        store.BeforeDisk = what => { if (what == "replace " + note.Id + ".locked") File.WriteAllText(locked, "남의 파일"); };
+        Assert.ThrowsAny<IOException>(() => vault.Lock(note, keys));
+        Assert.Equal("남의 파일", File.ReadAllText(locked));
+        Assert.Equal(Body(0), File.ReadAllText(PathIn(Notes, note.Id + ".md")));
+    }
+
+    [Theory]
+    [InlineData(LockMode.All)]
+    [InlineData(LockMode.Selected)]
     public void LeftoverBesideLockedNote_isDeletedOnlyWhenTheTextIsTheSame(LockMode mode)
     {
         var store = Store();

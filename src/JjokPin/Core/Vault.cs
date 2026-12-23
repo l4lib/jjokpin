@@ -246,19 +246,18 @@ namespace JjokPin.Core
         }
 
         // UTF-8 이 아닌 파일을 그냥 읽으면 글자가 깨진다. 그런 파일은 null
-        static string TryRead(string path)
+        /// <param name="cutOff">쓰다가 끊긴 임시 파일. 끝에 남은 반쪽 글자는 빼고 읽는다.</param>
+        static string TryRead(string path, bool cutOff = false)
         {
-            try
-            {
-                using (var reader = new StreamReader(path, new UTF8Encoding(false, true), true)) return NoteStore.NormalizeNewlines(reader.ReadToEnd());
-            }
-            catch (DecoderFallbackException) { return null; }
+            var data = File.ReadAllBytes(path);
+            var text = NoteStore.DecodeUtf8(cutOff ? data.Take(NoteStore.WholeLength(data)).ToArray() : data);
+            return text == null ? null : NoteStore.NormalizeNewlines(text);
         }
 
         // 깨진 채 암호화하고 원본을 지우는 일이 없게, UTF-8 이 아닌 파일은 잠그지 않는다
-        static string ReadStrict(string path)
+        static string ReadStrict(string path, bool cutOff)
         {
-            var text = TryRead(path);
+            var text = TryRead(path, cutOff);
             if (text == null) throw new IOException("UTF-8 이 아닌 파일이라 잠글 수 없습니다: " + Path.GetFileName(path));
             return text;
         }
@@ -280,14 +279,18 @@ namespace JjokPin.Core
         {
             var plain = source ?? Path.Combine(dir, id + NoteStore.Plain);
             var locked = Path.Combine(dir, id + NoteStore.Locked);
-            var text = ReadStrict(plain);
+            var text = ReadStrict(plain, source != null);
+            // 켜 둔 동안 누가 같은 이름의 잠긴 파일을 넣었을 수 있다. 같은 글로 확인되지 않으면 덮지 않는다
+            byte[] payload;
+            var fresh = !File.Exists(locked);
+            if (!fresh && !(Opens(File.ReadAllBytes(locked), master, out payload) && NoteStore.Utf8.GetString(payload) == text))
+                throw new IOException("같은 이름의 잠긴 파일이 이미 있어 잠그지 않았습니다. 둘 다 그대로 두었습니다. 쪽핀을 다시 켜고 암호를 넣으면 따로 나눕니다: " + id + NoteStore.Locked);
             var modified = File.GetLastWriteTime(plain);
             key = LockFile.Random(32);
             envelope = LockFile.Wrap(LockFile.NoteKind, master, key);
-            store.WriteLocked(locked, envelope, key, text);
+            store.WriteLocked(locked, envelope, key, text, fresh);
             File.SetLastWriteTime(locked, modified);
             // 바꿔 넣은 파일을 마스터 키부터 다시 열어 비교한 뒤에만 원본을 지운다
-            byte[] payload;
             if (!Opens(File.ReadAllBytes(locked), master, out payload) || NoteStore.Utf8.GetString(payload) != text)
                 throw new IOException("암호화한 파일을 다시 열어 보니 글이 달랐습니다. 원래 파일은 그대로 두었습니다.");
             DeleteOriginal(plain, locked);
@@ -309,9 +312,9 @@ namespace JjokPin.Core
                     var pair = File.Exists(Path.Combine(dir, id + NoteStore.Locked));
                     if (!pair && Mode != LockMode.All) return;
                     var text = pair ? TextOf(dir, id, keys) : null;
-                    var there = TryRead(path);
-                    if (text != null && there == text) { store.Delete(path); return; }
-                    if (there == "") return;
+                    var there = TryRead(path, cutOff: true);
+                    // 글이 한 글자도 없는 파일(빈 파일, 반쪽 글자뿐인 파일)도 지운다
+                    if (there == "" || text != null && there == text) { store.Delete(path); return; }
                     var other = store.FreeId(id);
                     byte[] envelope, key;
                     EncryptFile(dir, other, keys.Current, out envelope, out key, path);

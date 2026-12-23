@@ -17,7 +17,7 @@ namespace JjokPin.Core
         public static string Title(string text)
         {
             var lines = Lines(text);
-            return lines.Length == 0 ? "빈 메모" : Cut(lines[0], 80);
+            return lines.Length == 0 ? "빈 메모" : Cut(Markdown.Plain(lines[0]), 80);
         }
 
         public static string Preview(string text) => Cut(string.Join(" · ", Lines(text).Skip(1).Take(3).Select(l => l.TrimStart('•', ' '))), 120);

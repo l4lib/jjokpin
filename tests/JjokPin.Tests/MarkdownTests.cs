@@ -4,7 +4,7 @@ using Xunit;
 
 public sealed class MarkdownTests
 {
-    // 꾸밈이 붙은 글자만 모아 "글자:꾸밈" 목록으로 본다(첫 줄은 제목이라 Title 이 붙는다)
+    // 꾸밈이 붙은 글자만 모아 "글자:꾸밈" 목록으로 본다(마크다운이 없는 첫 줄의 Title 은 뺀다)
     static string[] Look(string text) =>
         Markdown.Parse(text).Where(r => (r.Style & ~MdStyle.Title) != MdStyle.None || r.Heading > 0)
             .Select(r => text.Substring(r.Start, r.Length) + ":" + (r.Style & ~MdStyle.Title) + (r.Heading > 0 ? "/H" + r.Heading : "")).ToArray();
@@ -19,11 +19,53 @@ public sealed class MarkdownTests
     }
 
     [Fact]
-    public void FirstLine_isAlwaysTheTitle()
+    public void FirstLine_isTheTitle_onlyWithoutMarkdown()
     {
-        var runs = Markdown.Parse("# 제목\n본문");
-        Assert.Equal(MdStyle.Title | MdStyle.Marker, runs[0].Style);
-        Assert.Equal(0, runs[0].Heading); // 첫 줄은 제목 모양 하나만 쓴다
+        Assert.Equal(MdStyle.Title, Assert.Single(Markdown.Parse("장보기 목록\n본문")).Style);
+        Assert.Empty(Markdown.Parse("\n본문"));
+    }
+
+    [Theory]
+    [InlineData("# 큰 제목")]
+    [InlineData("### 작은 제목 **굵게**")]
+    [InlineData("오늘은 **굵게** 쓴다")]
+    [InlineData("*기울임* ~~취소~~ `code`")]
+    [InlineData("- 하나")]
+    [InlineData("1. 첫째")]
+    [InlineData("- [ ] 할 일")]
+    [InlineData("- [x] 끝난 일")]
+    [InlineData("> 인용")]
+    [InlineData("```\n**코드**\n- [ ] 코드\n```\n- 목록")]
+    public void FirstLine_looksExactlyLikeAnyOtherLine(string text)
+    {
+        var first = Markdown.Parse(text);
+        var second = Markdown.Parse("\n" + text);
+        Assert.NotEmpty(first);
+        Assert.Equal(second.Select(r => (r.Start - 1, r.Length, r.Style, r.Heading)), first.Select(r => (r.Start, r.Length, r.Style, r.Heading)));
+        for (var i = 0; i <= text.Length; i++)
+        {
+            var other = Markdown.CheckboxAt("\n" + text, i + 1);
+            Assert.Equal(other < 0 ? -1 : other - 1, Markdown.CheckboxAt(text, i));
+            bool clear, clear2; int start, start2, length, length2;
+            Assert.Equal(Markdown.ContinueList("\n" + text, i + 1, out clear2, out start2, out length2), Markdown.ContinueList(text, i, out clear, out start, out length));
+            Assert.Equal((clear2, clear2 ? start2 - 1 : 0, length2), (clear, start, length));
+        }
+    }
+
+    [Theory]
+    [InlineData("# 장보기", "장보기")]
+    [InlineData("- [ ] 우유 사기", "우유 사기")]
+    [InlineData("> - [x] 끝", "끝")]
+    [InlineData("**회의** 준비 `v2`", "회의 준비 v2")]
+    [InlineData("1. 서론", "1. 서론")]
+    [InlineData("2 * 3 = 6", "2 * 3 = 6")]
+    [InlineData("- [ ]", "- [ ]")]
+    [InlineData("```", "```")]
+    [InlineData("#해시태그", "#해시태그")]
+    public void ListTitle_dropsTheMarkers(string line, string title)
+    {
+        Assert.Equal(title, Markdown.Plain(line));
+        Assert.Equal(title, NoteList.Title("\r\n" + line + "\r\n본문"));
     }
 
     [Fact]
@@ -117,7 +159,7 @@ public sealed class MarkdownTests
         Assert.Equal(-1, Markdown.CheckboxAt(text, at - 1));
         Assert.Equal(-1, Markdown.CheckboxAt(text, text.IndexOf("[ ] 목록")));
         Assert.Equal(-1, Markdown.CheckboxAt(text, text.IndexOf("[ ]", text.IndexOf("본문"))));
-        Assert.Equal(-1, Markdown.CheckboxAt("- [ ] 첫 줄은 제목", 2));
+        Assert.Equal(2, Markdown.CheckboxAt("- [ ] 첫 줄", 3));
     }
 
     [Fact]
@@ -140,7 +182,7 @@ public sealed class MarkdownTests
         Assert.Equal("3. ", Next("t\n2. 둘", out _, out _, out _));
         Assert.Equal("- [ ] ", Next("t\n- [x] 끝", out _, out _, out _));
         Assert.Null(Next("t\n그냥 글", out _, out _, out _));
-        Assert.Null(Next("- 첫 줄은 제목", out _, out _, out _));
+        Assert.Equal("- ", Next("- 첫 줄", out _, out _, out _));
     }
 
     [Fact]

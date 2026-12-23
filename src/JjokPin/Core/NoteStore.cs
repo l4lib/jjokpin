@@ -48,12 +48,111 @@ namespace JjokPin.Core
                 var note = new Note { Id = id, Encrypted = locked.Contains(id) };
                 var path = PathOf(note);
                 if (note.Encrypted) note.HasPlainCopy = plain.Contains(id);
-                else note.Text = note.SavedText = NormalizeNewlines(File.ReadAllText(path, Utf8));
+                else
+                {
+                    var data = File.ReadAllBytes(path);
+                    var text = Decode(data);
+                    note.ReadOnly = text == null;
+                    note.Text = note.SavedText = NormalizeNewlines(text ?? Utf8.GetString(data).Replace('\0', '\uFFFD'));
+                }
                 note.Modified = File.GetLastWriteTime(path);
                 note.Meta = ReadJson<NoteMeta>(Path.Combine(NotesDir, id + ".json")) ?? new NoteMeta();
                 list.Add(note);
             }
             return list;
+        }
+
+        // ── 글자 형식 ──
+
+        /// <summary>.md 의 글. UTF-8 이 아니면 옛 한글 메모장의 형식(CP949)으로 읽어 보되, 되돌려 쓴 바이트가 원본과 똑같을 때만 믿는다. 모르는 형식이면 null.</summary>
+        internal static string Decode(byte[] data)
+        {
+            var text = DecodeUtf8(data);
+            if (text == null)
+                try
+                {
+                    var korean = Encoding.GetEncoding(949, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+                    text = korean.GetString(data);
+                    if (!korean.GetBytes(text).SequenceEqual(data)) return null;
+                }
+                catch (Exception e) when (e is ArgumentException || e is NotSupportedException) { return null; }
+            return text.IndexOf('\0') >= 0 ? null : text; // 0 이 든 글은 창이 뒤를 잘라 보인다
+        }
+
+        /// <summary>UTF-8(또는 BOM 이 있는 유니코드) 글. 아니면 null.</summary>
+        internal static string DecodeUtf8(byte[] data)
+        {
+            try
+            {
+                using (var reader = new StreamReader(new MemoryStream(data), new UTF8Encoding(false, true), true)) return reader.ReadToEnd();
+            }
+            catch (DecoderFallbackException) { return null; }
+        }
+
+        /// <summary>쓰다가 끊긴 파일에서 끝에 남은 반쪽 글자를 뺀 길이. 반쪽 글자가 없으면 원래 길이.</summary>
+        internal static int WholeLength(byte[] data)
+        {
+            for (var back = 1; back <= 3 && back <= data.Length; back++)
+            {
+                var b = data[data.Length - back];
+                if (b < 0x80) break;
+                if (b < 0xC0) continue; // 글자의 뒷부분
+                return back < (b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : 2) ? data.Length - back : data.Length;
+            }
+            return data.Length;
+        }
+
+        // ── 저장하다 꺼졌을 때 ──
+
+        readonly HashSet<string> writing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 저장하다 꺼져 남은 임시 파일의 글을 살린다. 지금 메모에 다 들어 있는 글이면 지우고, 다르면 따로 메모로 만든다.
+        /// 잠긴 메모의 것은 암호를 넣을 때 Vault 가 정리하므로 두고, 전체 잠금에서는 부르지 않는다. 따로 만든 메모 수를 돌려준다.
+        /// </summary>
+        public int Rescue()
+        {
+            var rescued = 0;
+            foreach (var left in Leftovers(NotesDir))
+                try { if (RescueOne(left.Key, left.Value)) rescued++; }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { } // 파일은 그대로 있다. 다음에 다시 한다
+            return rescued;
+        }
+
+        bool RescueOne(string path, string id)
+        {
+            if (File.Exists(Path.Combine(NotesDir, id + Locked))) return false;
+            var data = File.ReadAllBytes(path);
+            var length = WholeLength(data);
+            var there = DecodeUtf8(data.Take(length).ToArray());
+            if (there == null) return false;
+            var plain = Path.Combine(NotesDir, id + Plain);
+            var exists = File.Exists(plain);
+            var text = exists ? Decode(File.ReadAllBytes(plain)) : "";
+            if (there.Length == 0 || text != null && NormalizeNewlines(text).StartsWith(NormalizeNewlines(there), StringComparison.Ordinal)) { Delete(path); return false; }
+            if (length < data.Length) using (var f = new FileStream(path, FileMode.Open, FileAccess.Write)) f.SetLength(length);
+            if (!exists) { Move(path, plain); return true; }
+            var other = FreeId(id);
+            var look = ReadJson<NoteMeta>(Path.Combine(NotesDir, id + ".json")) ?? new NoteMeta();
+            // 원래 메모와 꼭 겹치면 못 알아보므로 조금 비켜 놓고, 숨긴 메모였어도 보여 준다
+            if (look.X != int.MinValue && look.Y != int.MinValue) { look.X += 28; look.Y += 28; }
+            look.Hidden = false;
+            Move(path, Path.Combine(NotesDir, other + Plain));
+            WriteAtomic(Path.Combine(NotesDir, other + ".json"), ToJson(look));
+            return true;
+        }
+
+        // 지난번에 남은 .md.tmp 에 이번에 쓸 글에 없는 글이 있으면 덮지 않고 이름을 바꿔 둔다. 다음에 켤 때 Rescue 가 살린다
+        void KeepLeftover(string tmp, byte[] data)
+        {
+            if (!tmp.EndsWith(Plain + ".tmp", StringComparison.OrdinalIgnoreCase) || writing.Contains(tmp) || !File.Exists(tmp)) return;
+            var left = File.ReadAllBytes(tmp);
+            var there = DecodeUtf8(left.Take(WholeLength(left)).ToArray());
+            if (there != null && Utf8.GetString(data).StartsWith(there, StringComparison.Ordinal)) return;
+            var stem = tmp.Substring(0, tmp.Length - ".tmp".Length);
+            var n = 1;
+            while (File.Exists(stem + "~" + n + ".tmp")) n++;
+            Move(tmp, stem + "~" + n + ".tmp");
         }
 
         internal string PathOf(Note note) => Path.Combine(NotesDir, note.Id + (note.Encrypted ? Locked : Plain));
@@ -120,7 +219,7 @@ namespace JjokPin.Core
         {
             Directory.CreateDirectory(NotesDir);
             // 잠긴 메모는 글을 모르므로 글 파일에 손대지 않고 모양만 저장한다
-            if (text && !note.Sealed)
+            if (text && !note.Sealed && !note.ReadOnly)
             {
                 var path = PathOf(note);
                 var now = note.Text;
@@ -135,10 +234,11 @@ namespace JjokPin.Core
         }
 
         /// <summary>암호화해 임시 파일에 쓰고, 그 파일을 다시 읽어 같은 글이 나올 때만 바꿔 넣는다.</summary>
-        internal void WriteLocked(string path, byte[] envelope, byte[] key, string text)
+        /// <param name="create">새 파일이어야 한다. 그사이 같은 이름의 파일이 생겼으면 덮지 않고 예외.</param>
+        internal void WriteLocked(string path, byte[] envelope, byte[] key, string text, bool create = false)
         {
             var payload = Utf8.GetBytes(text);
-            WriteAtomic(path, LockFile.Seal(envelope, key, payload), written => { if (!SamePayload(written, key, payload)) throw new IOException("암호화한 파일을 다시 열어 보니 글이 달랐습니다. 원래 파일은 그대로 두었습니다."); });
+            WriteAtomic(path, LockFile.Seal(envelope, key, payload), written => { if (!SamePayload(written, key, payload)) throw new IOException("암호화한 파일을 다시 열어 보니 글이 달랐습니다. 원래 파일은 그대로 두었습니다."); }, create);
         }
 
         // 글자로 비교하면 안 된다. 반쪽만 남은 이모지는 저장할 때 다른 글자로 바뀌므로 늘 다르게 나온다
@@ -192,10 +292,12 @@ namespace JjokPin.Core
 
         internal static string NormalizeNewlines(string s) => s.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
 
-        internal void WriteAtomic(string path, byte[] data, Action<byte[]> verify = null)
+        internal void WriteAtomic(string path, byte[] data, Action<byte[]> verify = null, bool create = false)
         {
             var tmp = path + ".tmp";
+            KeepLeftover(tmp, data);
             BeforeDisk?.Invoke("write " + Path.GetFileName(tmp));
+            writing.Add(tmp); // 이번에 켠 뒤 쓰다 실패한 것은 글이 메모리에 있으므로 덮어도 된다
             using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write))
             {
                 f.Write(data, 0, data.Length);
@@ -203,8 +305,9 @@ namespace JjokPin.Core
             }
             verify?.Invoke(File.ReadAllBytes(tmp));
             BeforeDisk?.Invoke("replace " + Path.GetFileName(path));
-            if (File.Exists(path)) File.Replace(tmp, path, null);
+            if (!create && File.Exists(path)) File.Replace(tmp, path, null);
             else File.Move(tmp, path);
+            writing.Remove(tmp);
         }
 
         internal static byte[] ToJson<T>(T value)

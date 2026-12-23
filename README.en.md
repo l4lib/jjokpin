@@ -85,7 +85,8 @@ The app interface and menus are in Korean.
 
 When you write Markdown in a memo, it styles and displays the text immediately as you type. Since the text is saved exactly as it is, the content remains the same even if you open the `.md` file in a different editor. Symbols such as `**` and `#` are not deleted but remain faint.
 
-- The first line always appears as the title of the memo. It is the same even if it starts with `#`.
+- If the first line does not have Markdown, that line is displayed in large, bold format as the title of the note. If the first line has Markdown, it is formatted the same as the other lines.
+- Markdown symbols such as `#` and `-` are not displayed in the titles visible in the note list.
 - `# Title`, `## Title`, `### Title`: Title line (three levels size)
 - `**bold**`, `*italic*`, `~~strike~~`
 - `` `code` ``: Code inside a line. Wrapping it in three backticks creates a code block.
@@ -134,7 +135,7 @@ If you manage a lot of passwords, a dedicated app like KeePass is more suitable.
 - When locking, unlocking, or changing the password, the original is deleted only after reopening the new file for comparison. If the process is interrupted, it resumes when the password is entered next. If the password change is interrupted, you can enter either the previous or the new password, and all notes will be unified under that entered password.
 - If the full lock is interrupted, the remaining memo files remain as plain text until a password is entered to fully lock them. During this time, text in the note list, window name, and memo window is hidden, and it is indicated that the files are not yet encrypted.
 - When unlocking a memo, JjokPin reopens the newly written text file to check if it matches the text in the locked file. If the texts are different, JjokPin does not delete the locked file but notifies the user. The same applies even if the locked file contains text but the memo is empty.
-- If the app closes while saving a memo and only the temporary file (`.md.tmp`) remains, a new locked memo containing the contents of that file is created when the password is entered during full lock. JjokPin does not overwrite files that have the same name as the locked memo but different contents.
+- If JjokPin terminates while saving a memo and the text remains only in a temporary file (`.md.tmp`), the text will be restored as a separate memo the next time JjokPin is turned on. In full lock mode, it will be restored as a locked memo when a password is entered. JjokPin does not overwrite files that have the same name as the locked memo but different contents.
 - Even if you change the memo lock to disabled, locked memos in `trash` folder remain encrypted. If you return the file to the `notes` folder, you can open it using the password used to lock the memo.
 - In JjokPin version 1.0.0, locked memos are not displayed, but the files remain.
 </details>
@@ -151,7 +152,7 @@ JjokPinData/
 └── trash/              deleted notes
 ```
 
-The body of an unlocked memo is UTF-8 Markdown text and is saved as an unencrypted file. To store sensitive content, first create and lock a blank note, and then write the content. If you lock the note after writing the content, unencrypted previous files may remain on the disk. Quit JjokPin before editing note files by hand; the app may overwrite your edits the next time it saves.
+The body of an unlocked memo is UTF-8 Markdown text and is saved as an unencrypted file. To store sensitive content, first create and lock a blank note, and then write the content. If you lock the note after writing the content, unencrypted previous files may remain on the disk. It reads memo files saved in the Korean ANSI format of the old Notepad without characters being corrupted. Files with unknown character formats are displayed in read-only mode and their contents are not changed. Quit JjokPin before editing note files by hand; the app may overwrite your edits the next time it saves.
 
 ## FAQ
 

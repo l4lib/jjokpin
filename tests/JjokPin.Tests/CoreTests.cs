@@ -30,6 +30,160 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Empty(Directory.GetFiles(Path.Combine(root, "notes"), "*.tmp"));
     }
 
+    // ── 글자 형식 ──
+
+    string NotePath(string name) => Path.Combine(root, "notes", name);
+    static readonly byte[] Korean949 = { 0xB0, 0xA1, 0xB3, 0xAA, 0x0D, 0x0A, 0x61 }; // "가나\r\na" 를 옛 메모장의 ANSI 로 저장한 것
+
+    Note Put(string name, byte[] data)
+    {
+        Store().EnsureWritable();
+        File.WriteAllBytes(NotePath(name), data);
+        return Store().LoadAll().Single(n => n.Id + ".md" == name);
+    }
+
+    [Fact]
+    public void OldKoreanFile_isReadRight_andStaysReadableAfterEditing()
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var note = Put("a.md", Korean949);
+        Assert.False(note.ReadOnly);
+        Assert.Equal("가나\r\na", note.Text);
+        Store().Save(note);
+        Assert.Equal(Korean949, File.ReadAllBytes(NotePath("a.md"))); // 고치지 않으면 파일도 그대로다
+        note.Text += " 추가";
+        Store().Save(note);
+        Assert.Equal("가나\r\na 추가", Store().LoadAll().Single().Text);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x61, 0xFF, 0xFE, 0x81 })]
+    [InlineData(new byte[] { 0x61, 0x00, 0x62, 0x00 })] // BOM 없는 UTF-16
+    public void UnknownFile_isShownButNeverWritten(byte[] data)
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var note = Put("a.md", data);
+        Assert.True(note.ReadOnly);
+        var draft = new NoteDraft(note, n => false);
+        draft.Load("창에 보이는 글");
+        Assert.False(draft.Take("고친 글"));
+        note.Text = "어떻게든 바뀐 글";
+        Store().Save(note);
+        Assert.Equal(data, File.ReadAllBytes(NotePath("a.md")));
+        Store().MoveToTrash(note);
+        Assert.Equal(data, File.ReadAllBytes(Path.Combine(root, "trash", "a.md")));
+    }
+
+    [Fact]
+    public void Utf16WithBom_isStillRead()
+    {
+        var note = Put("a.md", new byte[] { 0xFF, 0xFE, 0x00, 0xAC });
+        Assert.False(note.ReadOnly);
+        Assert.Equal("가", note.Text);
+    }
+
+    // ── 저장하다 남은 .md.tmp ──
+
+    string[] Texts() => Store().LoadAll().Select(n => n.Text).OrderBy(t => t, StringComparer.Ordinal).ToArray();
+    string[] Temps() => Directory.GetFiles(Path.Combine(root, "notes"), "*.tmp");
+
+    [Fact]
+    public void Leftover_withOtherText_becomesItsOwnNote()
+    {
+        var note = Store().Create(Now);
+        note.Text = "옛 글"; note.Meta.Hidden = true; note.Meta.X = 10; note.Meta.Y = 20; note.Meta.Color = 2;
+        Store().Save(note);
+        File.WriteAllText(NotePath(note.Id + ".md.tmp"), "더 새로 쓴 글");
+        Assert.Equal(1, Store().Rescue());
+        Assert.Equal(new[] { "더 새로 쓴 글", "옛 글" }.OrderBy(t => t, StringComparer.Ordinal), Texts());
+        var saved = Store().LoadAll().Single(n => n.Id != note.Id);
+        Assert.Equal((false, 38, 48, 2), (saved.Meta.Hidden, saved.Meta.X, saved.Meta.Y, saved.Meta.Color));
+        Assert.Empty(Temps());
+        Assert.Equal(0, Store().Rescue());
+    }
+
+    [Theory]
+    [InlineData("옛 글 전부")]
+    [InlineData("옛 글")]
+    [InlineData("")]
+    public void Leftover_alreadyInTheNote_isRemoved(string left)
+    {
+        var note = Store().Create(Now);
+        note.Text = "옛 글 전부";
+        Store().Save(note);
+        File.WriteAllText(NotePath(note.Id + ".md.tmp"), left);
+        Assert.Equal(0, Store().Rescue());
+        Assert.Equal(new[] { "옛 글 전부" }, Texts());
+        Assert.Empty(Temps());
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Leftover_cutInsideALetter_keepsEveryWholeLetter(int missing)
+    {
+        var note = Store().Create(Now);
+        note.Text = "옛 글";
+        Store().Save(note);
+        var data = System.Text.Encoding.UTF8.GetBytes("새 글 끝");
+        File.WriteAllBytes(NotePath(note.Id + ".md.tmp"), data.Take(data.Length - missing).ToArray());
+        Assert.Equal(1, Store().Rescue());
+        Assert.Contains("새 글 ", Texts());
+        Assert.Contains("옛 글", Texts());
+        Assert.Empty(Temps());
+    }
+
+    [Fact]
+    public void Leftover_withoutItsNote_comesBackAsThatNote()
+    {
+        Store().EnsureWritable();
+        File.WriteAllText(NotePath("20260101-000001.md.tmp"), "하나뿐인 글");
+        Assert.Equal(1, Store().Rescue());
+        var note = Store().LoadAll().Single();
+        Assert.Equal(("20260101-000001", "하나뿐인 글"), (note.Id, note.Text));
+    }
+
+    [Fact]
+    public void Leftover_ofALockedNote_orUnreadable_isLeftAlone()
+    {
+        Store().EnsureWritable();
+        File.WriteAllText(NotePath("a.locked"), "잠긴 파일");
+        File.WriteAllText(NotePath("a.md.tmp"), "글");
+        File.WriteAllBytes(NotePath("b.md.tmp"), new byte[] { 0xFF, 0x61 });
+        Assert.Equal(0, Store().Rescue());
+        Assert.Equal(2, Temps().Length);
+    }
+
+    [Fact]
+    public void Saving_neverOverwritesALeftoverWithOtherText()
+    {
+        var note = Store().Create(Now);
+        File.WriteAllText(NotePath(note.Id + ".md.tmp"), "남의 글");
+        var store = Store();
+        note.Text = "하나"; store.Save(note);
+        note.Text = "둘"; store.Save(note);
+        Assert.Equal("남의 글", File.ReadAllText(Assert.Single(Temps())));
+        Assert.Equal(1, Store().Rescue());
+        Assert.Equal(new[] { "남의 글", "둘" }, Texts());
+    }
+
+    [Fact]
+    public void Saving_againAfterAFailedWrite_usesTheSameTempFile()
+    {
+        var store = Store();
+        var note = store.Create(Now);
+        note.Text = "처음 쓴 글";
+        store.BeforeDisk = what => { if (what.StartsWith("replace")) throw new IOException("꺼짐"); };
+        Assert.Throws<IOException>(() => store.Save(note));
+        note.Text = "고쳐 쓴 글";
+        Assert.Throws<IOException>(() => store.Save(note));
+        Assert.Single(Temps());
+        store.BeforeDisk = null;
+        store.Save(note);
+        Assert.Empty(Temps());
+        Assert.Equal(new[] { "고쳐 쓴 글" }, Texts());
+    }
+
     [Fact]
     public void BrokenOrPartialJson_keepsTextWithDefaults()
     {

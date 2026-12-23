@@ -34,7 +34,7 @@ namespace JjokPin.Core
         /// <summary>창에서 고친 글을 메모로 옮긴다. 옮겼으면 true.</summary>
         public bool Take(string shown)
         {
-            if (!Loaded || shown == window) return false;
+            if (!Loaded || note.ReadOnly || shown == window) return false;
             window = shown;
             var text = shown.Replace('\v', '\n').Replace("\n", "\r\n");
             if (text == note.Text) return false;
