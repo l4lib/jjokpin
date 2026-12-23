@@ -50,13 +50,13 @@ namespace JjokPin
             GlyphButton AddButton(Glyph glyph, string tip, Action click)
             {
                 var b = new GlyphButton(glyph, tip) { Size = new Size(Px(30), Px(28)) };
-                b.Click += (s, e) => { click(); if (!IsDisposed && Visible) FocusContent(); };
+                b.Click += (s, e) => { click(); if (!IsDisposed && Visible && !menu.Visible) FocusContent(); };
                 tips.SetToolTip(b, tip);
                 header.Controls.Add(b);
                 return b;
             }
             pin = AddButton(Glyph.Pin, "항상 위에 고정", () => SetTopMost(!Note.Meta.TopMost));
-            more = AddButton(Glyph.More, "메뉴 (F10): 새 메모, 고정, 색, 투명도, 글자 크기, 삭제", ShowMenu);
+            more = AddButton(Glyph.More, "메뉴 (F10): 새 메모, 고정, 색, 투명도, 글자 크기, 삭제", () => { FocusContent(); ShowMenu(); }); // 메뉴를 띄운 뒤에 초점을 옮기면 메모 창이 메뉴를 가린다
             close = AddButton(Glyph.Close, "숨기기 (삭제하지 않음)", HideNote);
             header.Resize += (s, e) => PlaceButtons();
             header.Paint += (s, e) =>
@@ -280,9 +280,9 @@ namespace JjokPin
             if (Note.Sealed) locked.Focus(); else box.Focus();
         }
 
-        void UpdateTitle()
+        public void UpdateTitle()
         {
-            Text = NoteList.WindowTitle(Note);
+            Text = NoteList.WindowTitle(Note, app.Reveal);
         }
 
         public void ApplyLook()

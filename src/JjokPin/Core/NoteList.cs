@@ -3,6 +3,9 @@ using System.Linq;
 
 namespace JjokPin.Core
 {
+    /// <summary>목록과 창 이름에 글을 보여 줄 메모. Plain: 잠그지 않은 메모. All: 풀려 있는 모든 메모. None: 없음.</summary>
+    public enum Reveal { Plain, All, None }
+
     /// <summary>노트 목록에 보여 줄 제목·미리보기·시각과 검색.</summary>
     public static class NoteList
     {
@@ -22,21 +25,23 @@ namespace JjokPin.Core
         public static bool Matches(string text, string query) =>
             string.IsNullOrWhiteSpace(query) || text.IndexOf(query.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0;
 
-        public const string LockedName = "잠긴 메모";
+        public const string LockedName = "잠긴 메모", UnfinishedName = "아직 잠그지 못한 메모";
 
-        // 잠금 메모의 글은 풀려 있어도 목록에 내보이지 않는다. 전체 잠금(reveal)에서는 모두 잠금 메모라 푼 동안만 보여 준다
-        static bool Hide(Note note, bool reveal) => note.Encrypted && (note.Sealed || !reveal);
+        static bool Hide(Note note, Reveal reveal) => reveal == Reveal.None || note.Encrypted && (note.Sealed || reveal != Reveal.All);
 
-        public static string Title(Note note, bool reveal) => Hide(note, reveal) ? note.Meta.Alias ?? LockedName : Title(note.Text);
+        static string Cover(Note note) => note.Meta.Alias ?? (note.Encrypted ? LockedName : UnfinishedName);
 
-        public static string Preview(Note note, bool reveal) => Hide(note, reveal) ? "글은 암호로 잠겨 있어요." : Preview(note.Text);
+        public static string Title(Note note, Reveal reveal) => Hide(note, reveal) ? Cover(note) : Title(note.Text);
 
-        public static bool Matches(Note note, string query, bool reveal) => Hide(note, reveal) ? Matches(Title(note, reveal), query) : Matches(note.Text, query);
+        public static string Preview(Note note, Reveal reveal) => !Hide(note, reveal) ? Preview(note.Text)
+            : note.Encrypted ? "글은 암호로 잠겨 있어요." : "파일은 아직 보통 텍스트예요. 암호를 넣으면 이어서 잠가요.";
+
+        public static bool Matches(Note note, string query, Reveal reveal) => Hide(note, reveal) ? Matches(Title(note, reveal), query) : Matches(note.Text, query);
 
         /// <summary>창 이름. 작업 표시줄과 다른 프로그램에도 보이므로 잠금 메모는 풀려 있어도 글을 넣지 않는다.</summary>
-        public static string WindowTitle(Note note)
+        public static string WindowTitle(Note note, Reveal reveal)
         {
-            if (note.Encrypted) return note.Meta.Alias ?? LockedName;
+            if (note.Encrypted || reveal == Reveal.None) return Cover(note);
             var line = Lines(note.Text).FirstOrDefault();
             if (line != null) line = System.Text.RegularExpressions.Regex.Replace(line, @"^#{1,6}\s+", ""); // 마크다운 제목 기호는 창 이름에서 뺀다
             return string.IsNullOrEmpty(line) ? "쪽핀" : line.Length > 30 ? line.Substring(0, 30) : line;

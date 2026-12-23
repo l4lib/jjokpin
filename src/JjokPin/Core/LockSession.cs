@@ -38,6 +38,9 @@ namespace JjokPin.Core
         /// <summary>전체 잠금을 푼 동안에만 있다. 고른 메모 방식에서는 마스터 키를 들고 있지 않는다.</summary>
         public Keyring Ring;
 
+        /// <summary>전체 잠금을 풀기 전에는 아직 암호화하지 못한 메모의 글도 가린다.</summary>
+        public Reveal Reveal => vault.Mode != LockMode.All ? Reveal.Plain : Ring != null ? Reveal.All : Reveal.None;
+
         public LockSession(Vault vault, ILockView view) { this.vault = vault; this.view = view; }
 
         /// <summary>푼 메모를 모두 다시 잠근다. 저장하지 못한 메모는 글을 잃지 않게 풀어 둔 채 다음에 다시 잠근다.</summary>
@@ -70,7 +73,9 @@ namespace JjokPin.Core
         public bool UnlockAll()
         {
             if (Ring != null) return true;
-            var keys = view.AskPassword("쪽핀 잠금 풀기", "모든 메모의 잠금을 풉니다.");
+            var left = vault.PlainLeft;
+            var keys = view.AskPassword("쪽핀 잠금 풀기", "모든 메모의 잠금을 풉니다." + (left == 0 ? "" :
+                "\n메모 " + left + "개는 잠그지 못해 파일이 아직 보통 텍스트입니다.\n암호를 넣으면 이어서 잠급니다."));
             if (keys == null) return false;
             Ring = keys;
             var failed = Finish(keys);
@@ -124,7 +129,7 @@ namespace JjokPin.Core
                 var free = new List<Note>();
                 if (locked.Count > 0)
                 {
-                    var keeps = view.ChooseKeep(locked.Select(n => NoteList.Title(n, true)).ToList());
+                    var keeps = view.ChooseKeep(locked.Select(n => NoteList.Title(n, Reveal.All)).ToList());
                     if (LockedSince(before) || keeps == null) return null;
                     free = locked.Where((n, i) => !keeps(i)).ToList();
                 }

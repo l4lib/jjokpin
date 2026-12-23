@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace JjokPin.Core
 {
@@ -65,6 +66,22 @@ namespace JjokPin.Core
                 // 확장자가 .md 로 시작하는 다른 파일(.mdx 등)이 섞이지 않게 한다
                 if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) ids.Add(Path.GetFileNameWithoutExtension(path));
             return ids;
+        }
+
+        static readonly Regex Leftover = new Regex(@"^(.+?)\.md(~[^.]*)?\.tmp$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>저장하다 꺼졌을 때 남는 임시 파일(.md.tmp, 윈도우가 만드는 .md~RF….TMP)과 그 메모의 id. 글이 들어 있다.</summary>
+        internal static List<KeyValuePair<string, string>> Leftovers(string dir)
+        {
+            var found = new List<KeyValuePair<string, string>>();
+            if (!Directory.Exists(dir)) return found;
+            foreach (var path in Directory.GetFiles(dir))
+            {
+                var match = Leftover.Match(Path.GetFileName(path));
+                if (match.Success) found.Add(new KeyValuePair<string, string>(path, match.Groups[1].Value));
+            }
+            found.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+            return found;
         }
 
         /// <summary>빈 메모를 만든다. 마스터 키를 주면 처음부터 암호화한 파일로 만든다.</summary>
@@ -135,10 +152,13 @@ namespace JjokPin.Core
             if (note.HasPlainCopy) throw new IOException("이 메모는 잠그던 중에 멈춘 적이 있습니다. 잠금을 한 번 푼 뒤에 삭제해 주세요.");
             Save(note);
             Directory.CreateDirectory(TrashDir);
+            // 휴지통에서 복사해 되살린 메모를 다시 지우면 같은 이름이 이미 있다. 먼저 있던 글을 덮지 않는다
+            var taken = File.Exists(Path.Combine(TrashDir, note.Id + Plain)) || File.Exists(Path.Combine(TrashDir, note.Id + Locked));
+            var id = taken ? FreeId(note.Id) : note.Id;
             foreach (var ext in new[] { note.Encrypted ? Locked : Plain, ".json" })
             {
                 var from = Path.Combine(NotesDir, note.Id + ext);
-                var to = Path.Combine(TrashDir, note.Id + ext);
+                var to = Path.Combine(TrashDir, id + ext);
                 if (File.Exists(to)) Delete(to);
                 Move(from, to);
             }

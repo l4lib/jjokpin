@@ -20,6 +20,7 @@ namespace JjokPin
         readonly Timer autoLock = new Timer { Interval = 5000 };
 
         public Vault Vault => vault;
+        public Reveal Reveal => session.Reveal;
         public bool HideLocked => settings.HideFromCapture;
         public List<Note> Notes => forms.Select(f => f.Note).ToList();
 
@@ -67,6 +68,7 @@ namespace JjokPin
         {
             SecretClipboard.Clear();
             session.LockNow();
+            foreach (var f in forms) f.UpdateTitle();
             RefreshList();
             // 메모 제목이 보이는 창도 닫는다(취소한 것이 된다)
             Application.OpenForms.OfType<KeepForm>().FirstOrDefault()?.Close();

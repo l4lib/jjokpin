@@ -132,6 +132,8 @@ If you manage a lot of passwords, a dedicated app like KeePass is more suitable.
 - Locked notes are `notes/*.locked` files. Each file contains the information needed to open it, so even if the other files are lost, they can be opened as long as you know the password. You can also move the entire folder to another PC.
 - `lock.key` contains the lock method and a value for password verification. If it is lost, it is recreated when a password is entered.
 - When locking, unlocking, or changing the password, the original is deleted only after reopening the new file for comparison. If the process is interrupted, it resumes when the password is entered next. If the password change is interrupted, you can enter either the previous or the new password, and all notes will be unified under that entered password.
+- If the full lock is interrupted, the remaining memo files remain as plain text until a password is entered to fully lock them. The text is obscured in the note list and window names, but remains visible in the memo window.
+- If the app closes while saving a memo and only the temporary file (`.md.tmp`) remains, a new locked memo containing the contents of that file is created when the password is entered during full lock. JjokPin does not overwrite files that have the same name as the locked memo but different contents.
 - Even if you change the memo lock to disabled, locked memos in `trash` folder remain encrypted. If you return the file to the `notes` folder, you can open it using the password used to lock the memo.
 - In JjokPin version 1.0.0, locked memos are not displayed, but the files remain.
 </details>

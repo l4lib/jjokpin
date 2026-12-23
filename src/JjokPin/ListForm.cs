@@ -15,7 +15,7 @@ namespace JjokPin
         sealed class Row
         {
             public NoteForm Form;
-            public bool Reveal;
+            public Reveal Reveal;
             public Note Note => Form.Note;
             // 화면 낭독기가 읽는 이름
             public override string ToString() => NoteList.Title(Note, Reveal) + ", " + Palette.ColorNames[Note.Meta.Color] + (Note.Meta.Hidden ? ", 숨김" : "");
@@ -26,7 +26,7 @@ namespace JjokPin
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hWnd, string app, string id);
 
         readonly Func<IEnumerable<NoteForm>> notes;
-        readonly Func<bool> reveal; // 전체 잠금에서는 풀린 메모의 글을 목록에 보여 준다
+        readonly Func<Reveal> reveal;
         readonly TextBox search;
         readonly RoundCheck hidden;
         readonly ListBox list;
@@ -40,11 +40,11 @@ namespace JjokPin
         // 화면이 좁으면 오른쪽 칸과 체크 상자를 오른쪽 끝에 맞춰 당긴다
         int Narrow => Math.Max(0, Px(940) - ClientSize.Width);
 
-        public ListForm(Func<IEnumerable<NoteForm>> notes, Func<bool> reveal, bool hideFromCapture) : base("쪽핀 노트 목록", 940, 610)
+        public ListForm(Func<IEnumerable<NoteForm>> notes, Func<Reveal> reveal, bool hideFromCapture) : base("쪽핀 노트 목록", 940, 610)
         {
             this.notes = notes;
             this.reveal = reveal;
-            HandleCreated += (s, e) => Desktop.HideFromCapture(this, hideFromCapture && reveal());
+            HandleCreated += (s, e) => Desktop.HideFromCapture(this, hideFromCapture && reveal() != Reveal.Plain);
             var w = ClientSize.Width;
             var h = ClientSize.Height;
             search = new TextBox { BorderStyle = BorderStyle.None, Font = small, BackColor = BackColor, ForeColor = Ink, AccessibleName = "제목이나 내용 검색" };
@@ -103,11 +103,11 @@ namespace JjokPin
         {
             var selected = (list.SelectedItem as Row)?.Form;
             var top = list.TopIndex;
-            var all = reveal();
+            var show = reveal();
             var rows = notes()
-                .Where(f => (hidden.Checked || !f.Note.Meta.Hidden) && NoteList.Matches(f.Note, search.Text, all))
+                .Where(f => (hidden.Checked || !f.Note.Meta.Hidden) && NoteList.Matches(f.Note, search.Text, show))
                 .OrderByDescending(f => f.Note.Modified)
-                .Select(f => (object)new Row { Form = f, Reveal = all }).ToArray();
+                .Select(f => (object)new Row { Form = f, Reveal = show }).ToArray();
             list.BeginUpdate();
             list.Items.Clear();
             list.Items.AddRange(rows);

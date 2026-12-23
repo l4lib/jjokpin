@@ -152,7 +152,7 @@ namespace JjokPin
 
         void OpenList()
         {
-            if (list == null || list.IsDisposed) list = new ListForm(() => forms, () => vault.Mode == LockMode.All, settings.HideFromCapture) { Icon = AppIcon };
+            if (list == null || list.IsDisposed) list = new ListForm(() => forms, () => session.Reveal, settings.HideFromCapture) { Icon = AppIcon };
             list.Show();
             list.Activate();
         }
