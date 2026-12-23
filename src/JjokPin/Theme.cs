@@ -253,7 +253,7 @@ namespace JjokPin
             var layout = (MenuLayout)menu.Tag;
             foreach (ToolStripItem item in menu.Items)
             {
-                if (item is ToolStripSeparator) continue;
+                if (item is ToolStripSeparator || !item.Available) continue;
                 var text = TextRenderer.MeasureText(item.Text, item.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
                 width = Math.Max(width, S(item is ToolStripLabel ? layout.Heading : layout.Text) + text.Width + S(24));
                 row = Math.Max(row, text.Height + S(2));
@@ -268,12 +268,17 @@ namespace JjokPin
                 item.AutoSize = false;
                 item.Size = new Size(width - 4,
                     item is ToolStripSeparator ? S(layout.Separator) : item is ToolStripLabel ? row * 6 / 5 : row);
-                height += item.Height + item.Margin.Vertical;
+                if (item.Available) height += item.Height + item.Margin.Vertical;
             }
             menu.AutoSize = false;
             menu.MinimumSize = new Size(width, height);
             menu.Size = new Size(width, height);
         }
+
+        static readonly System.Collections.Generic.Dictionary<ToolStripDropDownMenu, Action> refit = new System.Collections.Generic.Dictionary<ToolStripDropDownMenu, Action>();
+
+        /// <summary>보이는 항목을 바꾼 뒤 부른다. 열리기 전에 크기를 맞춰 두어야 화면 끝에서 자리가 어긋나지 않는다.</summary>
+        public static void Refit(ToolStripDropDownMenu menu) => refit[menu]();
 
         public static void Style(ToolStripDropDownMenu menu, int width, int row, bool images, MenuLayout layout)
         {
@@ -284,6 +289,8 @@ namespace JjokPin
             menu.Padding = new Padding(2, 0, 2, 0);
             menu.MinimumSize = new Size(width, 0);
             menu.DropShadowEnabled = true;
+            refit[menu] = () => Fit(menu, width, row);
+            menu.Disposed += (s, e) => refit.Remove(menu);
             menu.Opening += (s, e) => Fit(menu, width, row);
             menu.Opened += (s, e) => Shapes.Round(menu, S(Radius));
         }

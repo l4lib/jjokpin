@@ -12,15 +12,18 @@ namespace JjokPin
         public Note Note { get; }
         readonly NoteEditor box;
         readonly PassThroughPanel header, body;
+        readonly LockPanel locked = new LockPanel { Dock = DockStyle.Fill, Visible = false };
+        readonly System.Diagnostics.Stopwatch sinceUse = System.Diagnostics.Stopwatch.StartNew();
         readonly GlyphButton pin, more, close;
         string family;
         ContextMenuStrip palette;
+        Action showLockItems;
         Font titleFont;
         readonly float scale;
         readonly Font headerFont = new Font("Malgun Gothic", 9f);
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly Timer saveTimer = new Timer { Interval = 1000 };
-        bool ready, discarded, dirty;
+        bool ready, discarded, dirty, swapping;
         Font font;
 
         public NoteForm(TrayApp app, Note note)
@@ -46,7 +49,7 @@ namespace JjokPin
             GlyphButton AddButton(Glyph glyph, string tip, Action click)
             {
                 var b = new GlyphButton(glyph, tip) { Size = new Size(Px(30), Px(28)) };
-                b.Click += (s, e) => { click(); if (!IsDisposed && Visible) box.Focus(); };
+                b.Click += (s, e) => { click(); if (!IsDisposed && Visible) FocusContent(); };
                 tips.SetToolTip(b, tip);
                 header.Controls.Add(b);
                 return b;
@@ -77,6 +80,8 @@ namespace JjokPin
             };
 
             body.Controls.Add(box);
+            body.Controls.Add(locked);
+            locked.Click += (s, e) => app.UnlockNote(this);
             Controls.Add(body);
             Controls.Add(header);
             BuildMenu();
@@ -88,15 +93,18 @@ namespace JjokPin
             var fit = FitToScreens(meta);
             Bounds = new Rectangle(fit.X, fit.Y, fit.Width, fit.Height);
             ApplyLook();
-            UpdateTitle();
+            ShowContent();
 
             saveTimer.Tick += (s, e) => Save();
             box.TextChanged += (s, e) =>
             {
-                var text = box.Text.Replace('\v', '\n').Replace("\n", "\r\n");
-                if (text == Note.Text) return;
-                Note.Text = text; Note.Modified = DateTime.Now; UpdateTitle(); Touch();
+                sinceUse.Restart();
+                TakeText();
             };
+            box.KeyDown += (s, e) => sinceUse.Restart();
+            box.MouseDown += (s, e) => sinceUse.Restart();
+            box.MouseWheel += (s, e) => sinceUse.Restart();
+            Activated += (s, e) => sinceUse.Restart();
             box.MouseWheel += OnWheel;
             ResizeEnd += (s, e) => { RememberBounds(); Touch(); };
             Move += (s, e) => { if (ready) { RememberBounds(); Touch(); } };
@@ -121,6 +129,8 @@ namespace JjokPin
         {
             // 보통 메모는 오른쪽에 77px 만 겹치고, 600px 이상 큰 메모에서는 안쪽에 더 들어온다
             var at = Width >= Px(600) ? new Point(Width - Px(186), Px(59)) : new Point(Width - Px(77), Px(50));
+            showLockItems();
+            Menus.Refit(menu);
             menu.Show(this, at);
         }
 
@@ -145,6 +155,7 @@ namespace JjokPin
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            Desktop.HideFromCapture(this, app.HideLocked && Note.Encrypted && !Note.Sealed);
             Shapes.Round(this, Px(8));
         }
 
@@ -211,11 +222,67 @@ namespace JjokPin
             return !dirty;
         }
 
+        // ── 잠금 ──
+
+        /// <summary>이 메모를 마지막으로 쓴 뒤 지난 시간.</summary>
+        public TimeSpan Idle => sinceUse.Elapsed;
+
+        // 창의 글을 메모로 옮긴다. 잠긴 동안 창을 비우는 것은 글을 고친 것이 아니다
+        void TakeText()
+        {
+            if (swapping || Note.Sealed) return;
+            var text = box.Text.Replace('\v', '\n').Replace("\n", "\r\n");
+            if (text == Note.Text) return;
+            Note.Text = text; Note.Modified = DateTime.Now; UpdateTitle(); Touch();
+        }
+
+        /// <summary>메모가 잠겼는지, 풀렸는지에 맞춰 창을 다시 채운다. 실행 취소 기록도 비운다.</summary>
+        public void ShowContent()
+        {
+            var text = Note.Text.Replace("\r\n", "\n");
+            var show = !Note.Sealed;
+            if (show != box.Visible || locked.Visible == show || box.Text != text)
+            {
+                var focused = ContainsFocus;
+                swapping = true;
+                if (box.Text != text) { box.Text = text; box.ClearUndo(); }
+                box.Visible = show;
+                locked.Visible = !show;
+                swapping = false;
+                sinceUse.Restart();
+                if (focused) FocusContent();
+            }
+            box.Secret = Note.Encrypted;
+            locked.SetTitle(Note.Meta.Alias ?? NoteList.LockedName);
+            Desktop.HideFromCapture(this, app.HideLocked && Note.Encrypted && show);
+            UpdateTitle();
+        }
+
+        /// <summary>저장한 뒤 글을 창과 메모리에서 지운다. 저장하지 못하면 잠그지 않는다(글을 잃지 않는 것이 먼저다).</summary>
+        public void SealNote()
+        {
+            if (discarded || !Note.Encrypted || Note.Sealed) return;
+            TakeText();
+            if (!Save()) return;
+            app.Vault.Close(Note);
+            ShowContent();
+        }
+
+        public void SetAlias(string alias)
+        {
+            Note.Meta.Alias = NoteMeta.CleanAlias(alias);
+            ShowContent();
+            Touch();
+        }
+
+        void FocusContent()
+        {
+            if (Note.Sealed) locked.Focus(); else box.Focus();
+        }
+
         void UpdateTitle()
         {
-            var line = Note.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
-            if (line != null) line = System.Text.RegularExpressions.Regex.Replace(line, @"^#{1,6}\s+", ""); // 마크다운 제목 기호는 창 이름에서 뺀다
-            Text = string.IsNullOrEmpty(line) ? "쪽핀" : line.Length > 30 ? line.Substring(0, 30) : line;
+            Text = NoteList.WindowTitle(Note);
         }
 
         public void ApplyLook()
@@ -226,7 +293,8 @@ namespace JjokPin
             var bar = high ? SystemColors.Control : Theme.Rgb(Theme.Dark ? Theme.P.DarkBar : Palette.NoteBar[color]);
             var ink = high ? SystemColors.ControlText : Theme.Rgb(Theme.P.Text);
             var soft = high ? SystemColors.ControlText : Theme.Rgb(Theme.P.BarText);
-            BackColor = body.BackColor = box.BackColor = back;
+            BackColor = body.BackColor = box.BackColor = locked.BackColor = back;
+            locked.ForeColor = high ? SystemColors.WindowText : Theme.Rgb(Theme.P.Text);
             box.ForeColor = high ? SystemColors.WindowText : Theme.Rgb(Theme.P.Text);
             header.BackColor = bar;
             // 어두운 테마에서는 바탕이 같으므로 위쪽 줄로 메모 색을 알아볼 수 있게 한다
@@ -303,9 +371,23 @@ namespace JjokPin
             };
 
             var top = Menus.Item("항상 위에 고정", (s, e) => SetTopMost(!Note.Meta.TopMost));
+            // 창을 새로 띄우는 항목은 메뉴가 닫힌 뒤에 한다
+            var protect = Menus.Item("이 메모 잠그기…", (s, e) => BeginInvoke((Action)(() => app.LockNote(this))));
+            var unlock = Menus.Item("잠금 풀기…", (s, e) => BeginInvoke((Action)(() => app.UnlockNote(this))));
+            var relock = Menus.Item("지금 잠그기", (s, e) => BeginInvoke((Action)(() => { if (app.Vault.Mode == LockMode.All) app.LockNow(); else SealNote(); })));
+            var alias = Menus.Item("별명…", (s, e) => BeginInvoke((Action)(() => app.AskAlias(this))));
+            var unprotect = Menus.Item("잠금 없애기…", (s, e) => BeginInvoke((Action)(() => app.UnprotectNote(this))));
+            showLockItems = () =>
+            {
+                protect.Available = !Note.Encrypted && app.Vault.Mode != LockMode.All;
+                unlock.Available = Note.Sealed;
+                relock.Available = Note.Encrypted && !Note.Sealed;
+                alias.Available = Note.Encrypted;
+                unprotect.Available = Note.Encrypted && !Note.Sealed && app.Vault.Mode != LockMode.All;
+            };
             var delete = Menus.Item("삭제", (s, e) =>
             {
-                if (Note.Text.Trim().Length == 0 ||
+                if (!Note.Sealed && Note.Text.Trim().Length == 0 ||
                     MessageBox.Show(this, "이 메모를 삭제할까요?\n데이터 폴더의 trash 에 남습니다.", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     BeginInvoke((Action)(() => app.Delete(this))); // 메뉴가 닫힌 뒤에 창을 없앤다
             });
@@ -316,7 +398,8 @@ namespace JjokPin
                 colors, opacity, new ToolStripSeparator(),
                 Menus.Item("글자 크게 (Ctrl+휠)", (s, e) => SetFont(Note.Meta.FontSize + 1)),
                 Menus.Item("글자 작게", (s, e) => SetFont(Note.Meta.FontSize - 1)),
-                top, new ToolStripSeparator(), delete,
+                top, new ToolStripSeparator(),
+                protect, unlock, relock, alias, unprotect, new ToolStripSeparator(), delete,
             });
             Menus.Style(menu, Px(243), Px(30), images: false, new MenuLayout { Text = 25, Mark = 225, Value = 206, Highlight = 6, Line = 12, Separator = 1 });
             menu.Opening += (s, e) =>
@@ -332,7 +415,7 @@ namespace JjokPin
             var edit = new ContextMenuStrip();
             edit.Items.AddRange(new ToolStripItem[]
             {
-                Menus.Item("잘라내기", (s, e) => box.Cut()), Menus.Item("복사", (s, e) => box.Copy()),
+                Menus.Item("잘라내기", (s, e) => box.CopyText(true)), Menus.Item("복사", (s, e) => box.CopyText(false)),
                 Menus.Item("붙여넣기", (s, e) => box.PastePlain()), Menus.Item("모두 선택", (s, e) => box.SelectAll()),
             });
             Menus.Style(edit, Px(160), Px(28), images: false, new MenuLayout { Text = 22 });
@@ -377,7 +460,7 @@ namespace JjokPin
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
-            box.Focus();
+            FocusContent();
         }
 
         public void HideNote()
@@ -385,6 +468,8 @@ namespace JjokPin
             Note.Meta.Hidden = true;
             Hide();
             Save();
+            // 전체 잠금에서는 목록에서 찾아 다시 보일 수 있게 풀어 둔다
+            if (app.Vault.Mode != LockMode.All) SealNote();
         }
 
         /// <summary>삭제했거나 프로그램을 끝낼 때: 더 저장하지 않고 닫는다.</summary>

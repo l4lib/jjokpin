@@ -17,6 +17,8 @@ namespace JjokPin
         bool composing, styling;
         int lines = -1, linePixels;
         Color styledColor, styledBack;
+        /// <summary>참이면 복사한 글을 클립보드 기록에서 빼고 30초 뒤 지운다.</summary>
+        public bool Secret;
         readonly Timer settle = new Timer { Interval = 250 };
 
         // 제목(#) 크기 배율. 줄 간격도 같은 배율로 키워 글자가 잘리지 않게 한다.
@@ -263,6 +265,13 @@ namespace JjokPin
             Select(caret, 0);
         }
 
+        /// <summary>복사하거나 잘라낸다. 잠금 메모에서는 비밀 글로 다룬다.</summary>
+        public void CopyText(bool cut)
+        {
+            if (!Secret) { if (cut) Cut(); else Copy(); return; }
+            if (SelectionLength > 0 && SecretClipboard.Copy(SelectedText) && cut) SelectedText = "";
+        }
+
         public void PastePlain()
         {
             if (Clipboard.ContainsText()) SelectedText = Clipboard.GetText().Replace("\r\n", "\n").Replace('\v', '\n');
@@ -271,6 +280,8 @@ namespace JjokPin
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData == (Keys.Control | Keys.V) || keyData == (Keys.Shift | Keys.Insert)) { PastePlain(); return true; }
+            if (Secret && (keyData == (Keys.Control | Keys.C) || keyData == (Keys.Control | Keys.Insert))) { CopyText(false); return true; }
+            if (Secret && (keyData == (Keys.Control | Keys.X) || keyData == (Keys.Shift | Keys.Delete))) { CopyText(true); return true; }
             // Shift+Enter 는 윈도우에서 줄바꿈이 아닌 문자(VT)를 넣어 저장할 때 줄이 합쳐진다
             if (keyData == (Keys.Shift | Keys.Enter)) { SelectedText = "\n"; return true; }
             // 목록(-, 1., - [ ]) 줄 끝에서 Enter 를 치면 다음 항목 기호를 넣고, 빈 항목에서 치면 목록을 끝낸다
@@ -295,6 +306,7 @@ namespace JjokPin
 
         protected override void WndProc(ref Message m)
         {
+            if (Secret && (m.Msg == 0x300 || m.Msg == 0x301)) { CopyText(m.Msg == 0x300); return; } // WM_CUT, WM_COPY
             if (m.Msg == 0x10D) composing = true;          // WM_IME_STARTCOMPOSITION
             else if (m.Msg == 0x10E) composing = false;    // WM_IME_ENDCOMPOSITION
             base.WndProc(ref m);

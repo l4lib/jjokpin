@@ -11,7 +11,7 @@ using Microsoft.Win32;
 namespace JjokPin
 {
     /// <summary>트레이 아이콘, 전역 단축키, 메모 창 목록을 관리한다.</summary>
-    sealed class TrayApp : ApplicationContext
+    sealed partial class TrayApp : ApplicationContext
     {
         readonly NoteStore store;
         readonly Settings settings;
@@ -25,11 +25,13 @@ namespace JjokPin
         public Icon AppIcon { get; }
         public string FontFamily => settings.FontFamily;
         ListForm list;
+        readonly ToolStripMenuItem lockNow;
 
         public TrayApp(NoteStore store, EventWaitHandle showSignal)
         {
             this.store = store;
             settings = store.LoadSettings();
+            vault = new Vault(store);
             Theme.Dark = settings.Theme == Settings.DarkTheme;
             ToolStripManager.Renderer = new ThemeRenderer();
             using (var s = typeof(TrayApp).Assembly.GetManifestResourceStream("app.ico"))
@@ -39,6 +41,7 @@ namespace JjokPin
 
             var menu = new ContextMenuStrip();
             var dark = Menus.Item("어두운 테마", (s, e) => SetTheme(!Theme.Dark));
+            lockNow = Menus.Item("지금 잠그기", (s, e) => LockNow());
             menu.Items.AddRange(new ToolStripItem[]
             {
                 Menus.Heading("쪽핀"), new ToolStripSeparator(),
@@ -46,6 +49,7 @@ namespace JjokPin
                 Menus.Item("모두 보이기", (s, e) => ShowAll()),
                 Menus.Item("모두 숨기기", (s, e) => HideAll()),
                 Menus.Item("노트 목록…", (s, e) => OpenList()),
+                lockNow,
                 new ToolStripSeparator(),
                 Menus.Item("설정…", (s, e) => OpenSettings()),
                 Menus.Item("글꼴…", (s, e) => OpenFonts()),
@@ -70,11 +74,12 @@ namespace JjokPin
                 Balloon("단축키 " + settings.Hotkey + " 를 쓸 수 없습니다. 다른 프로그램이 쓰고 있을 수 있습니다. 설정에서 바꿔 주세요.");
 
             foreach (var note in store.LoadAll()) Open(note);
-            if (forms.Count == 0) NewNote();
+            if (forms.Count == 0 && vault.Mode != LockMode.All) NewNote();
 
             showWait = ThreadPool.RegisterWaitForSingleObject(showSignal,
                 (o, timedOut) => { if (!ui.IsDisposed) ui.BeginInvoke((Action)ShowAll); }, null, Timeout.Infinite, false);
             SystemEvents.SessionEnding += OnSessionEnding;
+            StartLock();
         }
 
         NoteForm Open(Note note)
@@ -89,7 +94,8 @@ namespace JjokPin
         public void NewNote()
         {
             Note note;
-            try { note = store.Create(DateTime.Now); }
+            if (vault.Mode == LockMode.All && !UnlockAll()) return; // 전체 잠금에서는 새 메모도 처음부터 암호화한다
+            try { note = store.Create(DateTime.Now, vault.Mode == LockMode.All ? ring.Current : null); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { SaveFailed(e); return; }
 
             // 겹쳐 보이지 않게 조금씩 비켜서 띄운다
@@ -145,7 +151,7 @@ namespace JjokPin
 
         void OpenList()
         {
-            if (list == null || list.IsDisposed) list = new ListForm(() => forms) { Icon = AppIcon };
+            if (list == null || list.IsDisposed) list = new ListForm(() => forms, () => vault.Mode == LockMode.All, settings.HideFromCapture) { Icon = AppIcon };
             list.Show();
             list.Activate();
         }
@@ -191,7 +197,7 @@ namespace JjokPin
             var open = Application.OpenForms.OfType<SettingsForm>().FirstOrDefault();
             if (open != null) { open.Activate(); return; }
             hotkey.Unregister();
-            using (var dialog = new SettingsForm(settings.Hotkey, StartupShortcut.Exists()) { Icon = AppIcon })
+            using (var dialog = new SettingsForm(settings.Hotkey, StartupShortcut.Exists(), LockState, OpenLock) { Icon = AppIcon })
             {
                 var wasAtStartup = dialog.RunAtStartup;
                 var ok = dialog.ShowDialog() == DialogResult.OK;
@@ -236,6 +242,7 @@ namespace JjokPin
             if (disposing)
             {
                 SystemEvents.SessionEnding -= OnSessionEnding;
+                StopLock();
                 showWait?.Unregister(null);
                 hotkey.Dispose();
                 tray.Visible = false;

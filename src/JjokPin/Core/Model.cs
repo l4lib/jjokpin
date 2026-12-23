@@ -20,6 +20,10 @@ namespace JjokPin.Core
         [DataMember] public float FontSize = DefaultFont;
         [DataMember] public bool TopMost;
         [DataMember] public bool Hidden;
+        /// <summary>잠긴 메모를 구별하는 별명. 이 파일(.json)에 그대로 남으므로 암호화되지 않는다.</summary>
+        [DataMember(EmitDefaultValue = false)] public string Alias;
+
+        public const int MaxAlias = 30;
 
         // DataContractJsonSerializer 는 생성자를 건너뛰므로, 빠진 항목이 0이 되지 않게 기본값을 다시 넣는다
         [OnDeserializing]
@@ -29,6 +33,12 @@ namespace JjokPin.Core
             Opacity = 1.0; FontSize = DefaultFont;
         }
 
+        public static string CleanAlias(string s)
+        {
+            s = System.Text.RegularExpressions.Regex.Replace(s ?? "", @"\s+", " ").Trim();
+            return s.Length == 0 ? null : s.Length > MaxAlias ? s.Substring(0, MaxAlias) : s;
+        }
+
         public void Normalize(int colorCount)
         {
             if (Color < 0 || Color >= colorCount) Color = 0;
@@ -36,11 +46,21 @@ namespace JjokPin.Core
             if (!(FontSize >= MinFont && FontSize <= MaxFont)) FontSize = FontSize < MinFont ? MinFont : FontSize > MaxFont ? MaxFont : DefaultFont;
             if (Width < MinWidth) Width = MinWidth;
             if (Height < MinHeight) Height = MinHeight;
+            Alias = CleanAlias(Alias);
         }
     }
 
     public sealed class Note
     {
+        /// <summary>디스크에 암호화한 파일(.locked)로 있는 메모.</summary>
+        public bool Encrypted { get; internal set; }
+        /// <summary>암호화했고 지금 잠겨 있다. 글(Text)은 비어 있으며, 저장해도 글 파일은 건드리지 않는다.</summary>
+        public bool Sealed => Encrypted && Key == null;
+        /// <summary>잠그거나 푸는 도중에 꺼져 .md 와 .locked 가 함께 남아 있다. 암호를 넣으면 비교해서 정리한다.</summary>
+        public bool HasPlainCopy { get; internal set; }
+        /// <summary>잠금을 푼 동안에만 있는 이 메모의 키. 마스터 암호나 다른 메모의 키가 아니다.</summary>
+        internal byte[] Key, Envelope;
+
         public string Id;
         public string Text = "";
         /// <summary>디스크에 있다고 알고 있는 글. 같으면 .md 를 다시 쓰지 않아 다른 편집기로 고친 내용을 덮지 않는다.</summary>
@@ -63,9 +83,17 @@ namespace JjokPin.Core
         /// <summary>새 메모의 글자 크기. 이미 있는 메모는 각자 크기를 지닌다.</summary>
         [DataMember] public float FontSize = NoteMeta.DefaultFont;
 
+        /// <summary>잠금을 푼 메모를 쓰지 않을 때 다시 잠그기까지의 시간(분).</summary>
+        public static readonly int[] AutoLockChoices = { 1, 5, 15 };
+        public const int DefaultAutoLock = 5;
+        [DataMember] public int AutoLockMinutes = DefaultAutoLock;
+        /// <summary>잠금을 푼 메모를 화면 캡처와 화면 공유에서 가린다(윈도우 10 2004 이상).</summary>
+        [DataMember] public bool HideFromCapture;
+
         [OnDeserializing]
         void Defaults(StreamingContext c)
         {
+            AutoLockMinutes = DefaultAutoLock;
             Hotkey = "Ctrl+Alt+N"; Theme = LightTheme; FontFamily = DefaultFontFamily; FontSize = NoteMeta.DefaultFont;
         }
 
@@ -73,6 +101,7 @@ namespace JjokPin.Core
         {
             if (string.IsNullOrWhiteSpace(FontFamily)) FontFamily = DefaultFontFamily;
             if (!(FontSize >= NoteMeta.MinFont && FontSize <= NoteMeta.MaxFont)) FontSize = NoteMeta.DefaultFont;
+            if (System.Array.IndexOf(AutoLockChoices, AutoLockMinutes) < 0) AutoLockMinutes = DefaultAutoLock;
         }
     }
 }

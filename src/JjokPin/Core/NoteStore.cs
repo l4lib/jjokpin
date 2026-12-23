@@ -9,11 +9,15 @@ namespace JjokPin.Core
     /// <summary>JjokPinData 폴더의 읽기·쓰기. 저장은 임시 파일에 쓴 뒤 교체해 중간에 꺼져도 이전 내용이 남는다.</summary>
     public sealed class NoteStore
     {
-        static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+        internal const string Plain = ".md", Locked = ".locked";
+        internal static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+
+        /// <summary>시험용: 디스크를 바꾸기 직전마다 불린다. 여기서 예외를 던져 그 순간 꺼진 것을 흉내 낸다.</summary>
+        internal Action<string> BeforeDisk { get; set; }
 
         public string Root { get; }
-        string NotesDir => Path.Combine(Root, "notes");
-        string TrashDir => Path.Combine(Root, "trash");
+        internal string NotesDir => Path.Combine(Root, "notes");
+        internal string TrashDir => Path.Combine(Root, "trash");
         string SettingsPath => Path.Combine(Root, "settings.json");
 
         public NoteStore(string root) { Root = root; }
@@ -32,60 +36,122 @@ namespace JjokPin.Core
         {
             var list = new List<Note>();
             if (!Directory.Exists(NotesDir)) return list;
-            var files = Directory.GetFiles(NotesDir, "*.md");
-            Array.Sort(files, StringComparer.Ordinal);
-            foreach (var md in files)
+            var locked = new HashSet<string>(Ids(NotesDir, Locked), StringComparer.OrdinalIgnoreCase);
+            var plain = new HashSet<string>(Ids(NotesDir, Plain), StringComparer.OrdinalIgnoreCase);
+            var ids = new List<string>(locked);
+            foreach (var id in plain) if (!locked.Contains(id)) ids.Add(id);
+            ids.Sort(StringComparer.Ordinal);
+            foreach (var id in ids)
             {
-                // 확장자가 .md 로 시작하는 다른 파일(.mdx 등)이 섞이지 않게 한다
-                if (!md.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) continue;
-                var note = new Note { Id = Path.GetFileNameWithoutExtension(md) };
-                note.Text = NormalizeNewlines(File.ReadAllText(md, Utf8));
-                note.SavedText = note.Text;
-                note.Modified = File.GetLastWriteTime(md);
-                note.Meta = ReadJson<NoteMeta>(Path.Combine(NotesDir, note.Id + ".json")) ?? new NoteMeta();
+                var note = new Note { Id = id, Encrypted = locked.Contains(id) };
+                var path = PathOf(note);
+                if (note.Encrypted) note.HasPlainCopy = plain.Contains(id);
+                else note.Text = note.SavedText = NormalizeNewlines(File.ReadAllText(path, Utf8));
+                note.Modified = File.GetLastWriteTime(path);
+                note.Meta = ReadJson<NoteMeta>(Path.Combine(NotesDir, id + ".json")) ?? new NoteMeta();
                 list.Add(note);
             }
             return list;
         }
 
-        public Note Create(DateTime now)
+        internal string PathOf(Note note) => Path.Combine(NotesDir, note.Id + (note.Encrypted ? Locked : Plain));
+
+        internal static List<string> Ids(string dir, string extension)
+        {
+            var ids = new List<string>();
+            if (!Directory.Exists(dir)) return ids;
+            foreach (var path in Directory.GetFiles(dir, "*" + extension))
+                // 확장자가 .md 로 시작하는 다른 파일(.mdx 등)이 섞이지 않게 한다
+                if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) ids.Add(Path.GetFileNameWithoutExtension(path));
+            return ids;
+        }
+
+        /// <summary>빈 메모를 만든다. 마스터 키를 주면 처음부터 암호화한 파일로 만든다.</summary>
+        public Note Create(DateTime now, MasterKey master = null)
         {
             Directory.CreateDirectory(NotesDir);
             var stem = now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
-            var id = stem;
-            for (var i = 2; Exists(id); i++) id = stem + "-" + i;
-            var note = new Note { Id = id, Modified = now };
+            var note = new Note { Id = FreeId(stem), Modified = now };
+            if (master != null)
+            {
+                note.Encrypted = true;
+                note.Key = LockFile.Random(32);
+                note.Envelope = LockFile.Wrap(LockFile.NoteKind, master, note.Key);
+            }
             Save(note);
             return note;
         }
 
-        bool Exists(string id) =>
-            File.Exists(Path.Combine(NotesDir, id + ".md")) || File.Exists(Path.Combine(TrashDir, id + ".md"));
+        internal string FreeId(string stem)
+        {
+            var id = stem;
+            for (var i = 2; Exists(id); i++) id = stem + "-" + i;
+            return id;
+        }
+
+        bool Exists(string id)
+        {
+            foreach (var dir in new[] { NotesDir, TrashDir })
+                foreach (var extension in new[] { Plain, Locked })
+                    if (File.Exists(Path.Combine(dir, id + extension))) return true;
+            return false;
+        }
 
         public void Save(Note note)
         {
             Directory.CreateDirectory(NotesDir);
-            var md = Path.Combine(NotesDir, note.Id + ".md");
-            var text = note.Text;
-            if (text != note.SavedText || !File.Exists(md))
+            // 잠긴 메모는 글을 모르므로 글 파일에 손대지 않고 모양만 저장한다
+            if (!note.Sealed)
             {
-                WriteAtomic(md, Utf8.GetBytes(text));
-                note.SavedText = text;
+                var path = PathOf(note);
+                var text = note.Text;
+                if (text != note.SavedText || !File.Exists(path))
+                {
+                    if (note.Encrypted) WriteLocked(path, note.Envelope, note.Key, text);
+                    else WriteAtomic(path, Utf8.GetBytes(text));
+                    note.SavedText = text;
+                }
             }
             WriteAtomic(Path.Combine(NotesDir, note.Id + ".json"), ToJson(note.Meta));
         }
 
+        /// <summary>암호화해 임시 파일에 쓰고, 그 파일을 다시 읽어 같은 글이 나올 때만 바꿔 넣는다.</summary>
+        internal void WriteLocked(string path, byte[] envelope, byte[] key, string text)
+        {
+            var payload = Utf8.GetBytes(text);
+            WriteAtomic(path, LockFile.Seal(envelope, key, payload), written => { if (!SameText(written, key, text)) throw new IOException("암호화한 파일을 다시 열어 보니 글이 달랐습니다. 원래 파일은 그대로 두었습니다."); });
+        }
+
+        internal static bool SameText(byte[] data, byte[] key, string text)
+        {
+            byte[] payload;
+            return LockFile.OpenBody(data, key, out payload) && Utf8.GetString(payload) == text;
+        }
+
         public void MoveToTrash(Note note)
         {
+            if (note.HasPlainCopy) throw new IOException("이 메모는 잠그던 중에 멈춘 적이 있습니다. 잠금을 한 번 푼 뒤에 삭제해 주세요.");
             Save(note);
             Directory.CreateDirectory(TrashDir);
-            foreach (var ext in new[] { ".md", ".json" })
+            foreach (var ext in new[] { note.Encrypted ? Locked : Plain, ".json" })
             {
                 var from = Path.Combine(NotesDir, note.Id + ext);
                 var to = Path.Combine(TrashDir, note.Id + ext);
-                if (File.Exists(to)) File.Delete(to);
-                File.Move(from, to);
+                if (File.Exists(to)) Delete(to);
+                Move(from, to);
             }
+        }
+
+        internal void Delete(string path)
+        {
+            BeforeDisk?.Invoke("delete " + Path.GetFileName(path));
+            File.Delete(path);
+        }
+
+        internal void Move(string from, string to)
+        {
+            BeforeDisk?.Invoke("move " + Path.GetFileName(from));
+            File.Move(from, to);
         }
 
         public Settings LoadSettings()
@@ -101,21 +167,24 @@ namespace JjokPin.Core
             WriteAtomic(SettingsPath, ToJson(s));
         }
 
-        static string NormalizeNewlines(string s) => s.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
+        internal static string NormalizeNewlines(string s) => s.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
 
-        static void WriteAtomic(string path, byte[] data)
+        internal void WriteAtomic(string path, byte[] data, Action<byte[]> verify = null)
         {
             var tmp = path + ".tmp";
+            BeforeDisk?.Invoke("write " + Path.GetFileName(tmp));
             using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write))
             {
                 f.Write(data, 0, data.Length);
                 f.Flush(true);
             }
+            verify?.Invoke(File.ReadAllBytes(tmp));
+            BeforeDisk?.Invoke("replace " + Path.GetFileName(path));
             if (File.Exists(path)) File.Replace(tmp, path, null);
             else File.Move(tmp, path);
         }
 
-        static byte[] ToJson<T>(T value)
+        internal static byte[] ToJson<T>(T value)
         {
             using (var ms = new MemoryStream())
             {

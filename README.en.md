@@ -29,6 +29,7 @@
 - Press `Ctrl+Alt+N` to create a note; change the shortcut in Settings.
 - Search notes and restore hidden notes from the tray's note list.
 - Notes save automatically after you stop typing. Text is stored as Markdown.
+- You can encrypt and lock notes with a master password. Lock only selected notes or lock all (default is off).
 - Choose a light or dark theme.
 - No account, sync, network connection, or usage tracking.
 
@@ -71,6 +72,9 @@
 | Hide a note | Click `×`. The note is not deleted. |
 | Show notes again | Double-click the tray icon or choose `모두 보이기` (Show all) from the tray menu |
 | Switch to the dark theme | Choose `어두운 테마` (Dark theme) from the tray menu |
+| Lock/Unlock a Memo | Select `이 메모 잠그기…` (Lock this memo…) from the memo’s `…` menu. To unlock, click the locked memo and enter the password. |
+| Choose a lock method | `설정…` (setting…) → `바꾸기…` (Change…) |
+| Immediately lock open memos | `지금 잠그기` (Lock now) |
 | Open settings or quit | Right-click the tray icon and choose `설정…` (Settings) or `종료` (Exit) |
 | Move or resize a note | Drag its top bar or window edge |
 | Delete a note | Choose `삭제` (Delete) in `…`. Its files move to the `trash` folder. |
@@ -90,6 +94,48 @@ When you write Markdown in a memo, it styles and displays the text immediately a
 - `> quote`
 - Other grammar, such as links, images, and tables, appears as regular text.
 
+## Memo Lock
+
+Select a lock method in `설정…` (setting…) → `바꾸기…` (Change…). Both methods use a single master password.
+
+- **Disabled** (Default): Saves memos as a regular text file.
+- **Lock selected memos only**: Lock memos one by one from the `…` menu. Tapping a locked memo will prompt for a password and unlock only that memo.
+- **Full Lock**: All notes are unlocked by entering a password once when starting the JjokPin program. It encrypts all existing notes, notes in `trash`, and newly created notes.
+
+Locked notes display only a lock icon instead of text, and appear as `잠긴 메모` (Locked Memo) in the window name and note list. If you need a distinguishing name, use `별명…` (alias…) from the `…` menu. **Aliases are not encrypted.**
+
+**If the memo is automatically locked again**
+
+- When not in use for a set amount of time (1, 5, or 15 minutes, default 5 minutes). In the method of locking only selected memos, the time that memo is not used is measured, and in the method of locking the whole, the time that the computer is not used is measured.
+- When the user locks Windows, when the computer enters sleep mode, when closing the JjokPin program, or when pressing `지금 잠그기` (Lock now).
+- In the lock only selected notes method, notes are locked even when you press `×` to hide them. In the lock all method, hidden notes are not locked so that they can be found again in the list.
+- If there are posts that failed to save, the memo is not locked to prevent loss. It is locked only when the save is successful.
+
+Text copied from a locked note does not appear in the Windows Clipboard history, is not synced to other devices, and is deleted from the clipboard after 30 seconds. Turning on the optional setting hides unlocked notes from Screen Capture and Screen Sharing (Windows 10 version 2004 or later).
+
+> **If you forget the password, there is no way to retrieve the locked memo.** There are no hints or emergency passwords.
+
+**What this lock cannot prevent**
+
+- Malicious programs, keystroke interception, and programs that read computer memory while unlocked
+- Another person viewing the screen or filming the screen with a mobile phone when the memo is unlocked and the user leaves their seat
+- Files that were already copied or backed up before locking, and deleted originals that may remain on the disk. For passwords for other services already written in the memo, it is safer to change them to new passwords for those services after locking the memo.
+- Guessing short or obvious passwords
+- Deleting locked memo files or replacing them with older files. The memo's color, location, nickname, modification time, and approximate length are also visible.
+
+If you manage a lot of passwords, a dedicated app like KeePass is more suitable. JjokPin's memo lock is intended to protect a few notes.
+
+<details>
+<summary>Encryption method and file</summary>
+
+- The text is encrypted with AES-256-CBC. Before decryption, the file is verified to be untampered with using HMAC-SHA256. A random key is used for each memo, and that key is wrapped in a key generated from the master password using PBKDF2-SHA256 (600,000 iterations).
+- Locked notes are `notes/*.locked` files. Each file contains the information needed to open it, so even if the other files are lost, they can be opened as long as you know the password. You can also move the entire folder to another PC.
+- `lock.key` contains the lock method and a value for password verification. If it is lost, it is recreated when a password is entered.
+- When locking, unlocking, or changing the password, the original is deleted only after reopening the new file for comparison. If the process is interrupted, it resumes when the password is entered next. If the password change is interrupted, you can enter either the previous or the new password, and all notes will be unified under that entered password.
+- Even if you change the memo lock to disabled, locked memos in `trash` folder remain encrypted. If you return the file to the `notes` folder, you can open it using the password used to lock the memo.
+- In JjokPin version 1.0.0, locked memos are not displayed, but the files remain.
+</details>
+
 ## Data and privacy
 
 JjokPin stores notes and settings in `JjokPinData`, next to the executable. Copy the folder with the app to move your notes. Settings are not written to the registry. Enabling run at Windows startup adds one shortcut to the Startup folder.
@@ -97,11 +143,12 @@ JjokPin stores notes and settings in `JjokPinData`, next to the executable. Copy
 ```text
 JjokPinData/
 ├── settings.json       app settings
-├── notes/              note text (.md) and appearance (.json)
+├── lock.key            Lock method and password verification (only when using the lock)
+├── notes/              note text (.md) and appearance (.json). The extension for a locked memo is .locked
 └── trash/              deleted notes
 ```
 
-Note text is stored as unencrypted UTF-8 Markdown files. Do not put passwords or other sensitive information in your notes. Quit JjokPin before editing note files by hand; the app may overwrite your edits the next time it saves.
+The body of an unlocked memo is UTF-8 Markdown text and is saved as an unencrypted file. Please turn on the memo lock feature first before writing sensitive content. Quit JjokPin before editing note files by hand; the app may overwrite your edits the next time it saves.
 
 ## FAQ
 

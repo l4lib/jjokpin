@@ -15,9 +15,10 @@ namespace JjokPin
         sealed class Row
         {
             public NoteForm Form;
+            public bool Reveal;
             public Note Note => Form.Note;
             // 화면 낭독기가 읽는 이름
-            public override string ToString() => NoteList.Title(Note.Text) + ", " + Palette.ColorNames[Note.Meta.Color] + (Note.Meta.Hidden ? ", 숨김" : "");
+            public override string ToString() => NoteList.Title(Note, Reveal) + ", " + Palette.ColorNames[Note.Meta.Color] + (Note.Meta.Hidden ? ", 숨김" : "");
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
@@ -25,6 +26,7 @@ namespace JjokPin
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hWnd, string app, string id);
 
         readonly Func<IEnumerable<NoteForm>> notes;
+        readonly Func<bool> reveal; // 전체 잠금에서는 풀린 메모의 글을 목록에 보여 준다
         readonly TextBox search;
         readonly RoundCheck hidden;
         readonly ListBox list;
@@ -38,9 +40,11 @@ namespace JjokPin
         // 화면이 좁으면 오른쪽 칸과 체크 상자를 오른쪽 끝에 맞춰 당긴다
         int Narrow => Math.Max(0, Px(940) - ClientSize.Width);
 
-        public ListForm(Func<IEnumerable<NoteForm>> notes) : base("쪽핀 노트 목록", 940, 610)
+        public ListForm(Func<IEnumerable<NoteForm>> notes, Func<bool> reveal, bool hideFromCapture) : base("쪽핀 노트 목록", 940, 610)
         {
             this.notes = notes;
+            this.reveal = reveal;
+            HandleCreated += (s, e) => Desktop.HideFromCapture(this, hideFromCapture && reveal());
             var w = ClientSize.Width;
             var h = ClientSize.Height;
             search = new TextBox { BorderStyle = BorderStyle.None, Font = small, BackColor = BackColor, ForeColor = Ink, AccessibleName = "제목이나 내용 검색" };
@@ -95,14 +99,15 @@ namespace JjokPin
             list.Invalidate();
         }
 
-        void Reload()
+        public void Reload()
         {
             var selected = (list.SelectedItem as Row)?.Form;
             var top = list.TopIndex;
+            var all = reveal();
             var rows = notes()
-                .Where(f => (hidden.Checked || !f.Note.Meta.Hidden) && NoteList.Matches(f.Note.Text, search.Text))
+                .Where(f => (hidden.Checked || !f.Note.Meta.Hidden) && NoteList.Matches(f.Note, search.Text, all))
                 .OrderByDescending(f => f.Note.Modified)
-                .Select(f => (object)new Row { Form = f }).ToArray();
+                .Select(f => (object)new Row { Form = f, Reveal = all }).ToArray();
             list.BeginUpdate();
             list.Items.Clear();
             list.Items.AddRange(rows);
@@ -155,11 +160,11 @@ namespace JjokPin
             TextRenderer.DrawText(g, NoteList.When(note.Modified, DateTime.Now), small, new Point(right + Px(714), r.Y + Px(26)), note.Meta.Hidden ? soft : ink, flags);
 
             var width = Math.Max(Px(120), chip.X - (r.X + Px(45)) - Px(12));
-            var title = NoteList.Title(note.Text);
+            var title = NoteList.Title(note, row.Reveal);
             var badge = note.Meta.Hidden ? Px(56) : 0;
             var titleWidth = Math.Min(TextRenderer.MeasureText(title, name, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width + Px(2), width - badge);
             TextRenderer.DrawText(g, title, name, new Rectangle(r.X + Px(45), r.Y + Px(13), titleWidth, Px(24)), note.Meta.Hidden ? soft : ink, flags);
-            TextRenderer.DrawText(g, NoteList.Preview(note.Text), small, new Rectangle(r.X + Px(45), r.Y + Px(40), width, Px(20)), soft, flags);
+            TextRenderer.DrawText(g, NoteList.Preview(note, row.Reveal), small, new Rectangle(r.X + Px(45), r.Y + Px(40), width, Px(20)), soft, flags);
             if (!note.Meta.Hidden) return;
             var tag = new Rectangle(r.X + Px(55) + titleWidth, r.Y + Px(13), Px(46), Px(21));
             Fill(g, Theme.Rgb(Theme.P.Button), tag, 10);

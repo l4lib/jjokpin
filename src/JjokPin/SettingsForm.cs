@@ -6,7 +6,7 @@ using JjokPin.Core;
 
 namespace JjokPin
 {
-    /// <summary>설정 창. 좌표는 흰 카드(535x365) 기준 픽셀.</summary>
+    /// <summary>설정 창. 좌표는 흰 카드(535x441) 기준 픽셀.</summary>
     sealed class SettingsForm : Form
     {
         readonly TextBox hotkey = new TextBox { ReadOnly = true, BorderStyle = BorderStyle.None, AccessibleName = "새 메모 단축키" };
@@ -22,7 +22,7 @@ namespace JjokPin
 
         int Px(int v) => (int)Math.Round(v * scale);
 
-        public SettingsForm(string currentHotkey, bool runAtStartup)
+        public SettingsForm(string currentHotkey, bool runAtStartup, string lockState, Func<Form, string> openLock)
         {
             var p = Theme.P;
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
@@ -32,7 +32,7 @@ namespace JjokPin
             FormBorderStyle = FormBorderStyle.None; // 둥근 카드. 닫기는 취소 단추나 Esc
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Px(535), Px(365));
+            ClientSize = new Size(Px(535), Px(441));
             Font = body;
             BackColor = Theme.Rgb(p.Surface);
             ForeColor = Theme.Rgb(p.Text);
@@ -63,9 +63,15 @@ namespace JjokPin
             var hint = new Label { Text = "칸을 누르고 원하는 키 조합을 입력하세요.", ForeColor = Theme.Rgb(p.Muted), AutoSize = true, Location = new Point(Px(32), Px(184)) };
             startup.Location = new Point(Px(33), Px(230));
             startup.Size = new Size(Px(260), Px(20));
+            var lockLabel = new Label { Text = "메모 잠금", Font = strong, ForeColor = Theme.Rgb(p.Muted), AutoSize = true, Location = new Point(Px(32), Px(284)) };
+            var lockNow = new Label { Text = lockState, AutoSize = true, Location = new Point(Px(126), Px(286)) };
+            var lockChange = MakeButton("바꾸기…", DialogResult.None, 416, p.Button, p.Text);
+            lockChange.Top = Px(274);
+            lockChange.AccessibleName = "메모 잠금 바꾸기";
+            lockChange.Click += (s, e) => lockNow.Text = openLock(this);
             var cancel = MakeButton("취소", DialogResult.Cancel, 326, p.Button, p.Text);
             var ok = MakeButton("확인", DialogResult.OK, 416, p.Accent, p.AccentText);
-            Controls.AddRange(new Control[] { heading, label, hotkey, hint, startup, cancel, ok });
+            Controls.AddRange(new Control[] { heading, label, hotkey, hint, startup, lockLabel, lockNow, lockChange, cancel, ok });
             AcceptButton = ok;
             CancelButton = cancel;
             ResumeLayout(false);
@@ -75,7 +81,7 @@ namespace JjokPin
 
         RoundButton MakeButton(string text, DialogResult result, int x, int fill, int ink) => new RoundButton
         {
-            Text = text, DialogResult = result, Location = new Point(Px(x), Px(300)), Size = new Size(Px(82), Px(38)),
+            Text = text, DialogResult = result, Location = new Point(Px(x), Px(376)), Size = new Size(Px(82), Px(38)),
             Fill = fill, Ink = ink, Radius = Px(5),
         };
 
