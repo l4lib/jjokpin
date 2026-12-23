@@ -213,14 +213,16 @@ namespace JjokPin.Core
             if (!note.Encrypted) return;
             if (note.Sealed) throw new InvalidOperationException("먼저 잠금을 풀어야 합니다.");
             var plain = Path.Combine(store.NotesDir, note.Id + NoteStore.Plain);
-            if (note.Text.Length == 0) throw new IOException("빈 글이라 잠긴 파일을 지우지 않고 남겼습니다. 필요 없는 메모면 삭제해 주세요: " + note.Id + NoteStore.Locked);
+            var locked = store.PathOf(note);
+            byte[] data;
+            // 메모가 비어 있으면 저장하기 전에 잠긴 파일을 열어, 그 안도 비어 있을 때만 푼다. 먼저 저장하면 남아 있던 글을 빈 글로 덮는다
+            if (note.Text.Length == 0 && (!LockFile.OpenBody(File.ReadAllBytes(locked), note.Key, out data) || data.Length > 0))
+                throw new IOException("잠긴 파일에는 글이 있는데 메모가 비어 있어, 잠긴 파일을 그대로 남겼습니다. 쪽핀을 다시 켜서 글을 확인해 주세요: " + note.Id + NoteStore.Locked);
             // 시작할 때 없던 파일도 그사이 생길 수 있으므로 디스크를 직접 본다
             RefuseOtherText(plain, note.Text);
             RefuseOtherText(plain + ".tmp", note.Text);
             store.Save(note);
-            var locked = store.PathOf(note);
             // 메모리의 글이 아니라 잠긴 파일에 든 글을 옮기고, 쓴 파일을 다시 열어 그 글과 같을 때만 잠긴 파일을 지운다
-            byte[] data;
             if (!LockFile.OpenBody(File.ReadAllBytes(locked), note.Key, out data) || !data.SequenceEqual(NoteStore.Utf8.GetBytes(note.Text))) throw Differs(note);
             store.WriteAtomic(plain, data, written => { if (!written.SequenceEqual(data)) throw Differs(note); });
             if (!File.ReadAllBytes(plain).SequenceEqual(data))

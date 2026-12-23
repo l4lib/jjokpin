@@ -1280,12 +1280,80 @@ public sealed class LockTests : IDisposable
         vault.Lock(a, vault.Create(Old, LockMode.Selected));
         var before = File.ReadAllBytes(PathIn(Notes, a.Id + ".locked"));
         a.Text = ""; // 메모리의 글이 지워진 경우
-        Assert.Contains("빈 글", Assert.Throws<IOException>(() => vault.Unprotect(a)).Message);
+        Assert.Contains("메모가 비어", Assert.Throws<IOException>(() => vault.Unprotect(a)).Message);
         a.Text = a.SavedText = "디스크와 다른 글";
         Assert.Throws<IOException>(() => vault.Unprotect(a));
         Assert.Equal(before, File.ReadAllBytes(PathIn(Notes, a.Id + ".locked")));
         Assert.False(File.Exists(PathIn(Notes, a.Id + ".md")));
         Recover(Old, 1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TurnOff_releasesNoteThatIsEmptyInsideTheLockedFile(bool lockedFromStart)
+    {
+        var store = Store();
+        var full = Add(store, Body(0));
+        var vault = Open(store);
+        Note empty;
+        if (lockedFromStart)
+        {
+            vault.LockEverything(vault.Create(Old, LockMode.All), new List<Note> { full });
+            empty = store.Create(DateTime.Now, vault.Unlock(Old).Current);
+        }
+        else
+        {
+            empty = Add(store, "");
+            Assert.Empty(vault.LockEverything(vault.Create(Old, LockMode.All), new List<Note> { full, empty }));
+        }
+        store = Store(); // 다시 켠 뒤 끈다
+        vault = Open(store);
+        Assert.Empty(vault.TurnOff(vault.Unlock(Old), store.LoadAll()));
+        Assert.Equal(LockMode.Off, Open(Store()).Mode);
+        Assert.Empty(Directory.GetFiles(root, "*.locked", SearchOption.AllDirectories));
+        Assert.Equal(0, new FileInfo(PathIn(Notes, empty.Id + ".md")).Length);
+        Assert.Equal(Body(0), File.ReadAllText(PathIn(Notes, full.Id + ".md")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TurnOff_keepsLockedFile_whenANoteWithTextWentEmpty(bool saved)
+    {
+        var store = Store();
+        var a = Add(store, Body(0));
+        var b = Add(store, Body(1));
+        var vault = Open(store);
+        var keys = vault.Create(Old, LockMode.All);
+        vault.LockEverything(keys, new List<Note> { a, b });
+        var before = File.ReadAllBytes(PathIn(Notes, a.Id + ".locked"));
+        a.Text = "";
+        if (saved) a.SavedText = ""; // 저장된 줄로 아는 경우
+        var failed = vault.TurnOff(keys, new List<Note> { a, b });
+        Assert.Contains(a.Id + ".locked", Assert.Single(failed));
+        Assert.Equal(before, File.ReadAllBytes(PathIn(Notes, a.Id + ".locked")));
+        Assert.False(File.Exists(PathIn(Notes, a.Id + ".md")));
+        Assert.True(File.Exists(PathIn(root, "lock.key")));
+        Recover(Old, 2);
+    }
+
+    [Fact]
+    public void Unprotect_emptyNote_keepsTextInFilesBeside()
+    {
+        var store = Store();
+        var a = Add(store, "");
+        var vault = Open(store);
+        vault.Lock(a, vault.Create(Old, LockMode.Selected));
+        foreach (var extension in new[] { ".md", ".md.tmp" })
+        {
+            var beside = PathIn(Notes, a.Id + extension);
+            File.WriteAllText(beside, "옆에 있던 글");
+            Assert.Throws<IOException>(() => vault.Unprotect(a));
+            Assert.Equal("옆에 있던 글", File.ReadAllText(beside));
+            Assert.True(File.Exists(PathIn(Notes, a.Id + ".locked")));
+            File.Delete(beside);
+        }
     }
 
     // ── 끊긴 전체 잠금: 아직 암호화하지 못한 메모의 창 ──
