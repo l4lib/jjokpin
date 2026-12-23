@@ -81,6 +81,7 @@ namespace JjokPin
         // 지금 조합 중인 글자가 있는지 입력기에 묻는다
         Composition.Answer AskIme()
         {
+            if (!IsHandleCreated) return Composition.Answer.None; // 없어진 창에 물으면 Handle 이 창을 다시 만들려다 예외를 낸다
             var context = ImmGetContext(Handle);
             if (context == IntPtr.Zero) return Composition.Answer.None; // 입력기가 붙어 있지 않은 창에는 조합하는 글자가 있을 수 없다
             try { return Composition.FromLength(ImmGetCompositionStringW(context, 8, IntPtr.Zero, 0)); } // GCS_COMPSTR
@@ -344,6 +345,8 @@ namespace JjokPin
         {
             if (Secret && (m.Msg == 0x300 || m.Msg == 0x301)) { CopyText(m.Msg == 0x300); return; } // WM_CUT, WM_COPY
             if (m.Msg == 0x10D) composition.Start();     // WM_IME_STARTCOMPOSITION
+            // 조합하던 글자를 다 지우고 이어 치면 시작 신호 없이 이 신호만 올 수 있다. WM_IME_COMPOSITION, GCS_COMPSTR
+            else if (m.Msg == 0x10F && ((long)m.LParam & 8) != 0) composition.Start();
             else if (m.Msg == 0x10E) composition.End();  // WM_IME_ENDCOMPOSITION
             base.WndProc(ref m);
         }

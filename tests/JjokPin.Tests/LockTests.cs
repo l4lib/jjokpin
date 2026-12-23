@@ -660,21 +660,23 @@ public sealed class LockTests : IDisposable
 
     static readonly byte[] NotUtf8 = { 0xB0, 0xA1, 0xB3, 0xAA, 0x0D, 0x0A, 0x31 }; // CP949 로 적은 글
 
+    static readonly byte[] Unreadable = { 0x61, 0xFF, 0xFE, 0x81 }; // 어느 형식으로도 읽을 수 없다
+
     string PathIn(string dir, string name) => Path.Combine(dir, name);
 
     [Theory]
     [InlineData(LockMode.Off)]
     [InlineData(LockMode.Selected)]
-    public void NonUtf8FileBesideLockedNote_isNeverOverwritten(LockMode mode)
+    public void UnreadableFileBesideLockedNote_isNeverOverwritten(LockMode mode)
     {
         FakeView view;
         Session(LockMode.All, out view);
         var id = view.All[1].Id;
         var plain = PathIn(Notes, id + ".md");
-        File.WriteAllBytes(plain, NotUtf8);
+        File.WriteAllBytes(plain, Unreadable);
         view = new FakeView { Store = Store(), Vault = Open(Store()), All = Store().LoadAll(), Keep = () => i => false };
         view.Start().SetMode(mode);
-        Assert.Equal(NotUtf8, File.ReadAllBytes(plain));
+        Assert.Equal(Unreadable, File.ReadAllBytes(plain));
         Assert.Contains("알림 1,0", view.Log); // 이유를 한 번만 알린다
         var left = Store().LoadAll().Single(n => n.Id == id);
         Assert.True(left.Encrypted);
@@ -682,6 +684,45 @@ public sealed class LockTests : IDisposable
         Assert.Equal(OpenResult.Ok, vault.Open(left, vault.Unlock(Old)));
         Assert.Equal(Body(1), left.Text);
         Assert.Equal(Body(0), File.ReadAllText(PathIn(Notes, view.All[0].Id + ".md"))); // 나머지는 풀린다
+    }
+
+    // CP949 메모를 잠그다가 원본을 지우기 직전에 꺼진 경우
+    [Theory]
+    [InlineData(LockMode.All)]
+    [InlineData(LockMode.Selected)]
+    public void Cp949OriginalLeftBesideItsLockedCopy_isCleanedUp(LockMode mode)
+    {
+        var a = Add(Store(), Body(0));
+        File.WriteAllBytes(PathIn(Notes, a.Id + ".md"), NotUtf8);
+        var store = Store();
+        var note = store.LoadAll().Single();
+        var vault = Open(store);
+        vault.Lock(note, vault.Create(Old, mode));
+        File.WriteAllBytes(PathIn(Notes, a.Id + ".md"), NotUtf8);
+        var again = Open(Store());
+        var notes = Store().LoadAll();
+        var keys = again.Unlock(Old);
+        Assert.Empty(again.Finish(keys, notes));
+        Assert.Empty(Directory.GetFiles(Notes, "*.md"));
+        Assert.Equal(OpenResult.Ok, again.Open(notes.Single(), keys));
+        Assert.Equal("가나\r\n1", notes[0].Text);
+    }
+
+    [Fact]
+    public void Cp949FileWithDifferentText_keepsBoth()
+    {
+        var store = Store();
+        var a = Add(store, Body(0));
+        var vault = Open(store);
+        vault.Lock(a, vault.Create(Old, LockMode.Selected));
+        File.WriteAllBytes(PathIn(Notes, a.Id + ".md"), NotUtf8);
+        var again = Open(Store());
+        var notes = Store().LoadAll();
+        var keys = again.Unlock(Old);
+        Assert.Empty(again.Finish(keys, notes));
+        Assert.Equal(OpenResult.Ok, again.Open(notes[0], keys));
+        Assert.Equal(new[] { Body(0), "가나\r\n1" }, notes.Select(n => n.Text));
+        Assert.Equal(NotUtf8, File.ReadAllBytes(Directory.GetFiles(Notes, "*.md").Single())); // 옮기기만 하고 바꾸지 않는다
     }
 
     [Theory]

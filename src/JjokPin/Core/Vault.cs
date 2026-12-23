@@ -245,31 +245,31 @@ namespace JjokPin.Core
             }
         }
 
-        // UTF-8 이 아닌 파일을 그냥 읽으면 글자가 깨진다. 그런 파일은 null
+        // 창에 보이는 것과 같은 방법(Decode)으로 읽는다. 글자 형식을 모르는 파일은 null
         /// <param name="cutOff">쓰다가 끊긴 임시 파일. 끝에 남은 반쪽 글자는 빼고 읽는다.</param>
         static string TryRead(string path, bool cutOff = false)
         {
             var data = File.ReadAllBytes(path);
-            var text = cutOff ? NoteStore.DecodeLeftover(data) : NoteStore.DecodeUtf8(data);
+            var text = cutOff ? NoteStore.DecodeLeftover(data) : NoteStore.Decode(data);
             return text == null ? null : NoteStore.NormalizeNewlines(text);
         }
 
-        // 깨진 채 암호화하고 원본을 지우는 일이 없게, 글자 형식을 모르는 파일은 잠그지 않는다. 메모는 창에 보이는 것과 같은 방법(Decode)으로 읽는다
+        // 깨진 채 암호화하고 원본을 지우는 일이 없게, 글자 형식을 모르는 파일은 잠그지 않는다
         static string ReadStrict(string path, bool cutOff)
         {
-            var text = cutOff ? TryRead(path, true) : NoteStore.Decode(File.ReadAllBytes(path));
+            var text = TryRead(path, cutOff);
             if (text == null) throw new IOException("글자 형식을 알 수 없는 파일이라 잠글 수 없습니다: " + Path.GetFileName(path));
-            return NoteStore.NormalizeNewlines(text);
+            return text;
         }
 
-        static IOException NotUtf8Beside(string path) => new IOException("잠긴 메모와 이름이 같은 파일이 UTF-8 이 아니라 비교할 수 없습니다. 둘 다 그대로 두었습니다. 그 파일을 다른 폴더로 옮긴 뒤 다시 해 주세요: " + Path.GetFileName(path));
+        static IOException UnreadableBeside(string path) => new IOException("잠긴 메모와 이름이 같은 파일의 글자 형식을 알 수 없어 비교할 수 없습니다. 둘 다 그대로 두었습니다. 그 파일을 다른 폴더로 옮긴 뒤 다시 해 주세요: " + Path.GetFileName(path));
 
         /// <summary>path 에 우리가 쓰려는 글에 들어 있지 않은 글이 있으면 예외. 그 파일을 덮으면 글이 사라진다.</summary>
         static void RefuseOtherText(string path, string text)
         {
             if (!File.Exists(path)) return;
             var there = TryRead(path);
-            if (there == null) throw NotUtf8Beside(path);
+            if (there == null) throw UnreadableBeside(path);
             if (!text.StartsWith(there, StringComparison.Ordinal))
                 throw new IOException("잠긴 메모와 이름이 같은 파일에 다른 글이 있습니다. 둘 다 그대로 두었습니다. 쪽핀을 다시 켜고 암호를 넣으면 따로 나눕니다: " + Path.GetFileName(path));
         }
@@ -387,7 +387,7 @@ namespace JjokPin.Core
             if (text != null)
             {
                 var there = TryRead(plain);
-                if (there == null) throw NotUtf8Beside(plain);
+                if (there == null) throw UnreadableBeside(plain);
                 if (there == text) { store.Delete(plain); return null; }
             }
             var other = store.FreeId(id);

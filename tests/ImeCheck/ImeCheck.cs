@@ -91,6 +91,24 @@ static class ImeCheck
                 Check("composed: once, then styled", box.Text == "제목\n본문 **굵게** 한" && Bold(box, 8) && Typing(box) == "", box.Text.Replace("\n", "|"));
             }
 
+            // 조합하던 글자를 다 지우고 쉬었다가 다시 친다. 시작 신호는 새로 오지 않는다
+            fresh();
+            Type(box, "ㅎ");
+            Pump(100);
+            Type(box, "");
+            Pump(500);
+            box.SelectedText = " **굵게** ";
+            Type(box, "하");
+            Pump(700);
+            if (Typing(box) == "하")
+            {
+                Check("emptied, then composing: left alone", !Bold(box, box.Text.IndexOf("굵게")), box.Text.Replace("\n", "|"));
+                Ime(box, c => ImmNotifyIME(c, 0x15, 1, 0));
+                Pump(700);
+                Check("emptied, then composed: styled", Bold(box, box.Text.IndexOf("굵게")) && Typing(box) == "", box.Text.Replace("\n", "|"));
+            }
+            else Console.WriteLine("SKIP emptied composition");
+
             fresh();
             SendMessage(box.Handle, Start, IntPtr.Zero, IntPtr.Zero);
             box.SelectedText = " **굵게**";
@@ -113,6 +131,18 @@ static class ImeCheck
             box.PreProcessMessage(ref enter);
             Pump(300);
             Check("Enter continues the list", box.Text.EndsWith("- 하나\n- "), box.Text.Replace("\n", "|"));
+
+            // 맨 끝에 둔다: 조합하던 글자가 입력기에 남아 다음 시험에 섞인다
+            fresh();
+            Type(box, "하");
+            Pump(20);
+            var thrown = "";
+            System.Threading.ThreadExceptionEventHandler onThrow = (o, e) => thrown += e.Exception.GetType().Name;
+            Application.ThreadException += onThrow;
+            box.Dispose();
+            Pump(700);
+            Application.ThreadException -= onThrow;
+            Check("disposed while composing: no exception", thrown == "", thrown);
         }
         Console.WriteLine("failed " + failed);
         return failed;
