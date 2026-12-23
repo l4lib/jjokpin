@@ -14,7 +14,8 @@ namespace JjokPin
     sealed class NoteEditor : RichTextBox
     {
         Font bodyFont, titleFont;
-        bool composing, styling;
+        readonly Composition composition;
+        bool styling;
         int lines = -1, linePixels;
         Color styledColor, styledBack;
         /// <summary>참이면 복사한 글을 클립보드 기록에서 빼고 30초 뒤 지운다.</summary>
@@ -73,8 +74,22 @@ namespace JjokPin
             [PreserveSig] int Undo(int count, IntPtr done);
         }
 
+        [DllImport("imm32.dll")] static extern IntPtr ImmGetContext(IntPtr hWnd);
+        [DllImport("imm32.dll")] static extern bool ImmReleaseContext(IntPtr hWnd, IntPtr context);
+        [DllImport("imm32.dll", CharSet = CharSet.Unicode)] static extern int ImmGetCompositionStringW(IntPtr context, int index, IntPtr buffer, int length);
+
+        // 지금 조합 중인 글자가 있는지 입력기에 묻는다
+        Composition.Answer AskIme()
+        {
+            var context = ImmGetContext(Handle);
+            if (context == IntPtr.Zero) return Composition.Answer.None; // 입력기가 붙어 있지 않은 창에는 조합하는 글자가 있을 수 없다
+            try { return Composition.FromLength(ImmGetCompositionStringW(context, 8, IntPtr.Zero, 0)); } // GCS_COMPSTR
+            finally { ImmReleaseContext(Handle, context); }
+        }
+
         public NoteEditor()
         {
+            composition = new Composition(AskIme, () => Focused);
             BorderStyle = BorderStyle.None;
             ScrollBars = RichTextBoxScrollBars.Vertical; // 넘칠 때만 나타난다
             AcceptsTab = true;
@@ -85,7 +100,7 @@ namespace JjokPin
             settle.Tick += (o, e) =>
             {
                 settle.Stop();
-                if (composing || MouseButtons != MouseButtons.None) settle.Start();
+                if (composition.Active || MouseButtons != MouseButtons.None) settle.Start();
                 else Restyle();
             };
         }
@@ -118,7 +133,7 @@ namespace JjokPin
         {
             if (styling) return;
             base.OnTextChanged(e);
-            if (TextLength == 0) { if (titleFont != null && !composing) SelectionFont = titleFont; lines = 0; return; }
+            if (TextLength == 0) { if (titleFont != null && !composition.Active) SelectionFont = titleFont; lines = 0; return; }
             // 줄 수가 바뀔 때만 다시 꾸민다(한글 조합 중에 선택을 건드리면 입력이 끊긴다)
             if (IsHandleCreated && Text.Count(c => c == '\n') != lines) BeginInvoke((Action)Restyle);
             else if (IsHandleCreated) { settle.Stop(); settle.Start(); }
@@ -148,7 +163,8 @@ namespace JjokPin
 
         public void Restyle()
         {
-            if (bodyFont == null || !IsHandleCreated || composing || IsDisposed) return;
+            if (bodyFont == null || !IsHandleCreated || IsDisposed) return;
+            if (composition.Active) { settle.Start(); return; } // 조합이 끝난 뒤에 꾸민다
             styling = true;
             var start = SelectionStart;
             var length = SelectionLength;
@@ -194,6 +210,13 @@ namespace JjokPin
                 styling = false;
                 Invalidate();
             }
+        }
+
+        // 초점을 잃으면 입력기가 조합을 끝낸다. 바로 건드리지 않고, 마무리한 글자가 들어온 뒤에 확인한다
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            if (composition.Active) { settle.Stop(); settle.Start(); }
         }
 
         // 흐린 글자색: 글자색을 바탕 쪽으로 반쯤 섞는다
@@ -298,7 +321,7 @@ namespace JjokPin
             // Shift+Enter 는 윈도우에서 줄바꿈이 아닌 문자(VT)를 넣어 저장할 때 줄이 합쳐진다
             if (keyData == (Keys.Shift | Keys.Enter)) { SelectedText = "\n"; return true; }
             // 목록(-, 1., - [ ]) 줄 끝에서 Enter 를 치면 다음 항목 기호를 넣고, 빈 항목에서 치면 목록을 끝낸다
-            if (keyData == Keys.Enter && !composing && SelectionLength == 0)
+            if (keyData == Keys.Enter && !composition.Active && SelectionLength == 0)
             {
                 bool clear; int clearStart, clearLength;
                 var marker = Markdown.ContinueList(Text, SelectionStart, out clear, out clearStart, out clearLength);
@@ -320,8 +343,8 @@ namespace JjokPin
         protected override void WndProc(ref Message m)
         {
             if (Secret && (m.Msg == 0x300 || m.Msg == 0x301)) { CopyText(m.Msg == 0x300); return; } // WM_CUT, WM_COPY
-            if (m.Msg == 0x10D) composing = true;          // WM_IME_STARTCOMPOSITION
-            else if (m.Msg == 0x10E) composing = false;    // WM_IME_ENDCOMPOSITION
+            if (m.Msg == 0x10D) composition.Start();     // WM_IME_STARTCOMPOSITION
+            else if (m.Msg == 0x10E) composition.End();  // WM_IME_ENDCOMPOSITION
             base.WndProc(ref m);
         }
     }

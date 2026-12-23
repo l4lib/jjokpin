@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 진짜 글 상자에 한글 조합 신호를 보내 보는 시험. 윈도우나 Wine 에서 ImeCheck.exe 를 실행하면 결과를 적고 실패 수로 끝난다 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>10.0</LangVersion>
+    <StartupObject>ImeCheck</StartupObject>
+    <ApplicationManifest>../../src/JjokPin/app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/JjokPin/*.cs;../../src/JjokPin/Core/*.cs" LinkBase="App" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
+</Project>

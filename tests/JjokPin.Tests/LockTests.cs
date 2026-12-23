@@ -179,7 +179,7 @@ public sealed class LockTests : IDisposable
     }
 
     [Fact]
-    public void Lock_usesTextEditedOutside_andRefusesNonUtf8()
+    public void Lock_usesTextEditedOutside_andRefusesUnknownEncoding()
     {
         var store = Store();
         var a = Add(store, "처음");
@@ -190,7 +190,7 @@ public sealed class LockTests : IDisposable
         vault.Lock(a, keys);
         Assert.Equal("밖에서\r\n고침", a.Text);
 
-        var ansi = new byte[] { 0xB0, 0xA1, 0xB3, 0xAA }; // 옛 한글 방식(CP949)의 "가나"
+        var ansi = new byte[] { 0x61, 0xFF, 0xFE, 0x81 }; // 어느 형식으로도 읽을 수 없다
         File.WriteAllBytes(Path.Combine(Notes, b.Id + ".md"), ansi);
         Assert.Throws<IOException>(() => vault.Lock(b, keys));
         Assert.False(b.Encrypted);

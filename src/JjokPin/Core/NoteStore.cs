@@ -68,6 +68,7 @@ namespace JjokPin.Core
         internal static string Decode(byte[] data)
         {
             var text = DecodeUtf8(data);
+            if (text == null && Marked(data) != null) return null; // 형식 표시(BOM)가 있는데 그 형식이 아니면 깨진 파일이다
             if (text == null)
                 try
                 {
@@ -79,19 +80,33 @@ namespace JjokPin.Core
             return text.IndexOf('\0') >= 0 ? null : text; // 0 이 든 글은 창이 뒤를 잘라 보인다
         }
 
-        /// <summary>UTF-8(또는 BOM 이 있는 유니코드) 글. 아니면 null.</summary>
+        // 모두 틀린 바이트에서 예외를 낸다. UTF-32 의 표시는 UTF-16 의 표시로 시작하므로 먼저 본다.
+        // StreamReader 에 맡기면 안 된다. 표시를 보면 틀린 바이트를 조용히 "�" 로 바꿔 읽는다
+        static readonly Encoding[] MarkedEncodings =
+        {
+            new UTF32Encoding(false, true, true), new UTF32Encoding(true, true, true),
+            new UnicodeEncoding(false, true, true), new UnicodeEncoding(true, true, true), new UTF8Encoding(true, true),
+        };
+
+        /// <summary>파일 첫머리의 형식 표시(BOM)가 가리키는 형식. 표시가 없으면 null.</summary>
+        static Encoding Marked(byte[] data) => MarkedEncodings.FirstOrDefault(e => data.Take(e.GetPreamble().Length).SequenceEqual(e.GetPreamble()));
+
+        /// <summary>UTF-8(또는 BOM 이 있는 유니코드) 글. 한 바이트라도 맞지 않으면 null.</summary>
         internal static string DecodeUtf8(byte[] data)
         {
-            try
-            {
-                using (var reader = new StreamReader(new MemoryStream(data), new UTF8Encoding(false, true), true)) return reader.ReadToEnd();
-            }
-            catch (DecoderFallbackException) { return null; }
+            var marked = Marked(data);
+            var skip = marked == null ? 0 : marked.GetPreamble().Length;
+            try { return (marked ?? new UTF8Encoding(false, true)).GetString(data, skip, data.Length - skip); }
+            catch (ArgumentException) { return null; } // DecoderFallbackException 포함
         }
+
+        /// <summary>저장하다 남은 임시 파일의 글. 끝에 남은 반쪽 글자는 뺀다. 전원이 끊겨 0 으로만 채워진 파일은 빈 글로 본다. 읽을 수 없으면 null.</summary>
+        internal static string DecodeLeftover(byte[] data) => data.All(b => b == 0) ? "" : DecodeUtf8(data.Take(WholeLength(data)).ToArray());
 
         /// <summary>쓰다가 끊긴 파일에서 끝에 남은 반쪽 글자를 뺀 길이. 반쪽 글자가 없으면 원래 길이.</summary>
         internal static int WholeLength(byte[] data)
         {
+            if (Marked(data) is Encoding marked && !(marked is UTF8Encoding)) return data.Length; // 쪽핀은 UTF-8 로만 쓴다
             for (var back = 1; back <= 3 && back <= data.Length; back++)
             {
                 var b = data[data.Length - back];
@@ -124,7 +139,7 @@ namespace JjokPin.Core
             if (File.Exists(Path.Combine(NotesDir, id + Locked))) return false;
             var data = File.ReadAllBytes(path);
             var length = WholeLength(data);
-            var there = DecodeUtf8(data.Take(length).ToArray());
+            var there = DecodeLeftover(data);
             if (there == null) return false;
             var plain = Path.Combine(NotesDir, id + Plain);
             var exists = File.Exists(plain);
@@ -146,13 +161,17 @@ namespace JjokPin.Core
         void KeepLeftover(string tmp, byte[] data)
         {
             if (!tmp.EndsWith(Plain + ".tmp", StringComparison.OrdinalIgnoreCase) || writing.Contains(tmp) || !File.Exists(tmp)) return;
-            var left = File.ReadAllBytes(tmp);
-            var there = DecodeUtf8(left.Take(WholeLength(left)).ToArray());
+            var there = DecodeLeftover(File.ReadAllBytes(tmp));
             if (there != null && Utf8.GetString(data).StartsWith(there, StringComparison.Ordinal)) return;
-            var stem = tmp.Substring(0, tmp.Length - ".tmp".Length);
+            Move(tmp, FreeLeftover(tmp.Substring(0, tmp.Length - ".tmp".Length)));
+        }
+
+        // "….md" 의 임시 파일로 알아볼 수 있으면서 아직 없는 이름
+        static string FreeLeftover(string plain)
+        {
             var n = 1;
-            while (File.Exists(stem + "~" + n + ".tmp")) n++;
-            Move(tmp, stem + "~" + n + ".tmp");
+            while (File.Exists(plain + "~" + n + ".tmp")) n++;
+            return plain + "~" + n + ".tmp";
         }
 
         internal string PathOf(Note note) => Path.Combine(NotesDir, note.Id + (note.Encrypted ? Locked : Plain));
@@ -263,6 +282,10 @@ namespace JjokPin.Core
                 if (File.Exists(to)) Delete(to);
                 Move(from, to);
             }
+            // 이 메모의 임시 파일도 함께 옮긴다. 두면 다음에 켤 때 지운 글이 메모로 되살아난다
+            foreach (var left in Leftovers(NotesDir).Where(l => string.Equals(l.Value, note.Id, StringComparison.OrdinalIgnoreCase)))
+                try { Move(left.Key, FreeLeftover(Path.Combine(TrashDir, id + Plain))); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { } // 메모는 이미 옮겼다. 글이 다시 보일 뿐 사라지지 않는다
         }
 
         internal void Delete(string path)

@@ -250,16 +250,16 @@ namespace JjokPin.Core
         static string TryRead(string path, bool cutOff = false)
         {
             var data = File.ReadAllBytes(path);
-            var text = NoteStore.DecodeUtf8(cutOff ? data.Take(NoteStore.WholeLength(data)).ToArray() : data);
+            var text = cutOff ? NoteStore.DecodeLeftover(data) : NoteStore.DecodeUtf8(data);
             return text == null ? null : NoteStore.NormalizeNewlines(text);
         }
 
-        // 깨진 채 암호화하고 원본을 지우는 일이 없게, UTF-8 이 아닌 파일은 잠그지 않는다
+        // 깨진 채 암호화하고 원본을 지우는 일이 없게, 글자 형식을 모르는 파일은 잠그지 않는다. 메모는 창에 보이는 것과 같은 방법(Decode)으로 읽는다
         static string ReadStrict(string path, bool cutOff)
         {
-            var text = TryRead(path, cutOff);
-            if (text == null) throw new IOException("UTF-8 이 아닌 파일이라 잠글 수 없습니다: " + Path.GetFileName(path));
-            return text;
+            var text = cutOff ? TryRead(path, true) : NoteStore.Decode(File.ReadAllBytes(path));
+            if (text == null) throw new IOException("글자 형식을 알 수 없는 파일이라 잠글 수 없습니다: " + Path.GetFileName(path));
+            return NoteStore.NormalizeNewlines(text);
         }
 
         static IOException NotUtf8Beside(string path) => new IOException("잠긴 메모와 이름이 같은 파일이 UTF-8 이 아니라 비교할 수 없습니다. 둘 다 그대로 두었습니다. 그 파일을 다른 폴더로 옮긴 뒤 다시 해 주세요: " + Path.GetFileName(path));

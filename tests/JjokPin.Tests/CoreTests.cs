@@ -82,6 +82,59 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal("가", note.Text);
     }
 
+    static readonly byte[] BrokenUtf8 = { 0xEF, 0xBB, 0xBF, 0xEA, 0xB0, 0x80, 0xB0, 0xA1, 0xB3, 0xAA }; // BOM, "가", 그 뒤에 CP949
+    static readonly byte[] BomThen949 = { 0xEF, 0xBB, 0xBF, 0xB0, 0xA1, 0xB3, 0xAA, 0x61 };
+    static readonly byte[] BrokenUtf16 = { 0xFF, 0xFE, 0x00, 0xAC, 0x00, 0xD8, 0x61, 0x00 }; // 짝 잃은 앞 대리 문자
+    static readonly byte[] OddUtf16 = { 0xFE, 0xFF, 0xAC, 0x00, 0x61 };
+    public static readonly TheoryData<byte[]> BrokenWithBom = new() { BrokenUtf8, BomThen949, BrokenUtf16, OddUtf16 };
+
+    [Theory]
+    [MemberData(nameof(BrokenWithBom))]
+    public void BrokenFileWithBom_isReadOnly_neverLocked_neverRescued(byte[] data)
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var note = Put("a.md", data);
+        Assert.True(note.ReadOnly);
+        var store = Store();
+        note.Text = "바뀐 글";
+        store.Save(note);
+        var vault = new Vault(store, 10);
+        Assert.Throws<IOException>(() => vault.Lock(note, vault.Create("암호", LockMode.Selected)));
+        Assert.Equal(data, File.ReadAllBytes(NotePath("a.md")));
+        Assert.False(File.Exists(NotePath("a.locked")));
+        File.WriteAllBytes(NotePath("a.md.tmp"), data);
+        Assert.Equal(0, Store().Rescue());
+        Assert.Equal(data, File.ReadAllBytes(NotePath("a.md.tmp")));
+    }
+
+    [Fact]
+    public void EveryBom_isRead()
+    {
+        foreach (var e in new System.Text.Encoding[] { new System.Text.UTF8Encoding(true), new System.Text.UnicodeEncoding(false, true), new System.Text.UnicodeEncoding(true, true), new System.Text.UTF32Encoding(false, true), new System.Text.UTF32Encoding(true, true) })
+        {
+            var note = Put("a.md", e.GetPreamble().Concat(e.GetBytes("가나 😀\r\nb")).ToArray());
+            Assert.Equal((false, "가나 😀\r\nb"), (note.ReadOnly, note.Text));
+        }
+    }
+
+    [Theory]
+    [InlineData(LockMode.Selected)]
+    [InlineData(LockMode.All)]
+    public void OldKoreanFile_canBeLocked(LockMode mode)
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var note = Put("a.md", Korean949);
+        var store = Store();
+        var vault = new Vault(store, 10);
+        var keys = vault.Create("암호", mode);
+        vault.Lock(note, keys);
+        Assert.False(File.Exists(NotePath("a.md")));
+        var again = Store().LoadAll().Single();
+        vault = new Vault(Store(), 10);
+        Assert.Equal(OpenResult.Ok, vault.Open(again, vault.Unlock("암호")));
+        Assert.Equal("가나\r\na", again.Text);
+    }
+
     // ── 저장하다 남은 .md.tmp ──
 
     string[] Texts() => Store().LoadAll().Select(n => n.Text).OrderBy(t => t, StringComparer.Ordinal).ToArray();
@@ -131,6 +184,34 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Contains("새 글 ", Texts());
         Assert.Contains("옛 글", Texts());
         Assert.Empty(Temps());
+    }
+
+    [Fact]
+    public void Leftover_ofADeletedNote_goesToTheTrashWithIt()
+    {
+        var note = Store().Create(Now);
+        note.Text = "하나";
+        Store().Save(note);
+        File.WriteAllText(NotePath(note.Id + ".md.tmp"), "둘");
+        File.WriteAllText(NotePath(note.Id + ".md~RF1.TMP"), "셋");
+        File.WriteAllText(NotePath(note.Id + "-2.md.tmp"), "다른 메모");
+        Store().MoveToTrash(note);
+        Assert.Equal(1, Store().Rescue());
+        Assert.Equal(new[] { "다른 메모" }, Texts());
+        Assert.Equal(new[] { "둘", "셋", "하나" }, Directory.GetFiles(Path.Combine(root, "trash")).Where(f => !f.EndsWith(".json")).Select(File.ReadAllText).OrderBy(t => t, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Leftover_ofOnlyZeros_isEmpty()
+    {
+        var note = Store().Create(Now);
+        note.Text = "글";
+        Store().Save(note);
+        File.WriteAllBytes(NotePath(note.Id + ".md.tmp"), new byte[50]);
+        File.WriteAllBytes(NotePath("20260101-000001.md.tmp"), new byte[50]);
+        Assert.Equal(0, Store().Rescue());
+        Assert.Empty(Temps());
+        Assert.Equal(new[] { "글" }, Texts());
     }
 
     [Fact]
