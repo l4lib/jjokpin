@@ -156,7 +156,6 @@ namespace JjokPin
 
         void ILockView.Added(Note note) => Open(note);
 
-        // 창에 아직 글을 옮기지 않은 메모도 있으므로 창의 글이 아니라 메모의 글을 저장한다(SealNote 참고)
         void ILockView.Seal(Note note) => forms.FirstOrDefault(f => f.Note == note)?.SealNote();
 
         /// <summary>잠긴 메모를 눌렀을 때.</summary>

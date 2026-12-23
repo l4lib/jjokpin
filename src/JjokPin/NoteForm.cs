@@ -30,6 +30,7 @@ namespace JjokPin
         {
             this.app = app;
             Note = note;
+            draft = new NoteDraft(note);
             var meta = note.Meta;
 
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
@@ -227,21 +228,19 @@ namespace JjokPin
         /// <summary>이 메모를 마지막으로 쓴 뒤 지난 시간.</summary>
         public TimeSpan Idle => sinceUse.Elapsed;
 
-        string shown; // 창과 메모가 마지막으로 같았던 글
+        readonly NoteDraft draft; // 창의 글은 이것을 거쳐서만 메모로 간다
 
-        // 창의 글을 메모로 옮긴다. 잠긴 동안 창을 비우는 것은 글을 고친 것이 아니다
         void TakeText()
         {
-            if (swapping || Note.Sealed) return;
-            var text = box.Text.Replace('\v', '\n').Replace("\n", "\r\n");
-            if (text == Note.Text) return;
-            Note.Text = shown = text; Note.Modified = DateTime.Now; UpdateTitle(); Touch();
+            if (swapping) return;
+            if (draft.Take(box.Text)) { UpdateTitle(); Touch(); }
+            else if (!Note.Sealed && !draft.Loaded) ShowContent(); // 창이 옛 글이면 메모의 글로 다시 채운다
         }
 
         /// <summary>메모가 잠겼는지, 풀렸는지에 맞춰 창을 다시 채운다. 실행 취소 기록도 비운다.</summary>
         public void ShowContent()
         {
-            shown = Note.Text;
+            draft.Unload();
             var text = Note.Text.Replace("\r\n", "\n");
             var show = !Note.Sealed;
             if (show != box.Visible || locked.Visible == show || box.Text != text)
@@ -255,6 +254,7 @@ namespace JjokPin
                 sinceUse.Restart();
                 if (focused) FocusContent();
             }
+            draft.Load(box.Text);
             box.Secret = Note.Encrypted;
             locked.SetTitle(Note.Meta.Alias ?? NoteList.LockedName);
             Desktop.HideFromCapture(this, app.HideLocked && Note.Encrypted && show);
@@ -265,11 +265,7 @@ namespace JjokPin
         public void SealNote()
         {
             if (discarded || !Note.Encrypted || Note.Sealed) return;
-            // 메모를 열었지만 창에는 아직 옮기지 않았으면 창은 비어 있다. 그 빈 글로 메모를 덮으면 안 된다
-            if (shown == Note.Text) TakeText();
-            if (!Save()) return;
-            app.Vault.Close(Note);
-            ShowContent();
+            if (draft.Seal(box.Text, Save, app.Vault)) ShowContent();
         }
 
         public void SetAlias(string alias)

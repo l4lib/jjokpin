@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using JjokPin.Core;
 using Xunit;
@@ -719,15 +720,34 @@ public sealed class LockTests : IDisposable
         public Func<Func<int, bool>> Keep = () => i => true;
         public Action OnReport = () => { };
         public List<Note> All;
+        // 메모 창 흉내: 글을 채우고 비우는 순서가 NoteForm 과 같다
+        public readonly Dictionary<Note, string> Box = new Dictionary<Note, string>();
+        readonly Dictionary<Note, NoteDraft> drafts = new Dictionary<Note, NoteDraft>();
+
+        public void Show(Note note)
+        {
+            if (!drafts.ContainsKey(note)) drafts[note] = new NoteDraft(note);
+            drafts[note].Unload();
+            Box[note] = note.Text.Replace("\r\n", "\n");
+            drafts[note].Load(Box[note]);
+        }
+
+        public void ShowAll() { foreach (var n in All) Show(n); }
+        public bool Type(Note note, string text) { Box[note] = text; return drafts[note].Take(text); }
+        public void SaveAll() { foreach (var n in All) Store.Save(n); }
 
         public List<Note> Notes => All.ToList();
-        public void Added(Note note) => All.Add(note);
-        public void Seal(Note note) { if (!note.Encrypted || note.Sealed) return; Store.Save(note); Vault.Close(note); }
+        public void Added(Note note) { All.Add(note); Show(note); }
+        public void Seal(Note note) 
+        {
+            if (!note.Encrypted || note.Sealed) return;
+            if (drafts[note].Seal(Box[note], () => { Store.Save(note); return true; }, Vault)) Show(note);
+        }
         public Keyring AskPassword(string title, string message) { Log.Add("암호"); return Password == null ? null : Vault.Unlock(Password, Notes); }
         public Keyring CreatePassword() { Log.Add("새 암호"); return Vault.Create(Old, LockMode.Selected); }
         public bool ConfirmPlain(int notes, int trash) { Log.Add("확인 " + notes + "," + trash); return Confirm(); }
         public Func<int, bool> ChooseKeep(List<string> titles) { Log.Add("고르기 " + string.Join("|", titles)); return Keep(); }
-        public void Report(List<string> failed, int stuck) { Log.Add("알림 " + failed.Count + "," + stuck); OnReport(); }
+        public void Report(List<string> failed, int stuck) { Log.Add("알림 " + failed.Count + "," + stuck); ShowAll(); OnReport(); }
         public void LockedMeanwhile() => Log.Add("그사이 잠김");
     }
 
@@ -742,6 +762,7 @@ public sealed class LockTests : IDisposable
         foreach (var n in notes) vault.Lock(n, keys);
         store = Store();
         view = new FakeView { Store = store, Vault = Open(store), All = store.LoadAll() };
+        view.ShowAll();
         return new LockSession(view.Vault, view);
     }
 
@@ -866,4 +887,101 @@ public sealed class LockTests : IDisposable
             StillLocked(view, LockMode.All);
         }
     }
+
+    // ── 글을 불러오지 않은 창은 어떤 길로도 저장하지 못한다 ──
+
+    [Fact]
+    public void WindowWithoutLoadedText_neverReachesTheNote()
+    {
+        FakeView view;
+        Session(LockMode.All, out view);
+        var note = view.All[0];
+        Assert.False(view.Type(note, ""));
+        Assert.False(view.Type(note, "잠긴 창에 들어온 글"));
+
+        Assert.Equal(OpenResult.Ok, view.Vault.Open(note, view.Vault.Unlock(Old))); // 열었지만 창은 아직 비어 있다
+        foreach (var text in new[] { "", "빈 창에 들어온 글" })
+        {
+            Assert.False(view.Type(note, text));
+            view.Store.Save(note);
+            Assert.Equal(Body(0), note.Text);
+        }
+        view.Seal(note);
+        Recover(Old, 3);
+
+        view.Vault.Open(note, view.Vault.Unlock(Old));
+        view.Show(note);
+        Assert.True(view.Type(note, "고친 글")); // 불러온 뒤에는 고칠 수 있고, 모두 지우는 것도 된다
+        note.Text = "다른 길로 바뀐 글";
+        Assert.False(view.Type(note, "옛 창의 글"));
+        view.Show(note);
+        Assert.True(view.Type(note, ""));
+        view.Seal(note);
+        Recover(Old, 3, i => i == 0 ? "" : Body(i));
+    }
+
+    [Fact]
+    public void WindowThatCannotHoldTheText_doesNotChangeItByItself()
+    {
+        var note = new Note { Text = "앞\0뒤" };
+        var draft = new NoteDraft(note);
+        draft.Load("앞"); // 창이 담지 못해 잘린 글
+        Assert.False(draft.Take("앞"));
+        Assert.Equal("앞\0뒤", note.Text);
+    }
+
+    [Theory]
+    [InlineData("끄기")]
+    [InlineData("끄기, 확인에서 취소")]
+    [InlineData("고른 메모, 모두 잠근 채로")]
+    [InlineData("고른 메모, 하나만 풀기")]
+    [InlineData("고른 메모, 고르기에서 취소")]
+    [InlineData("고른 메모, 확인에서 취소")]
+    [InlineData("고른 메모, 고르는 중에 윈도우 잠금")]
+    [InlineData("고른 메모, 확인 중에 윈도우 잠금")]
+    [InlineData("암호 바꾸기")]
+    [InlineData("한 메모만 열고 창을 채우기 전에 잠금")]
+    public void StartPasswordCancelled_thenAnySetting_keepsAllText(string what)
+    {
+        FakeView view;
+        var session = Session(LockMode.All, out view);
+        view.Password = null;
+        Assert.False(session.UnlockAll()); // 시작 암호 취소
+        view.Password = Old;
+        var password = Old;
+
+        view.SaveAll(); // 설정을 바꾸기 전에 늘 모두 저장한다
+        if (what.Contains("모두 잠근")) view.Keep = () => i => true;
+        else view.Keep = () => i => i != 1;
+        if (what.Contains("고르기에서 취소")) view.Keep = () => null;
+        if (what.Contains("고르는 중")) view.Keep = () => { session.LockNow(); return i => false; };
+        if (what.Contains("확인에서 취소")) view.Confirm = () => false;
+        if (what.Contains("확인 중")) view.Confirm = () => { session.LockNow(); return true; };
+
+        if (what.StartsWith("끄기")) session.SetMode(LockMode.Off);
+        if (what.StartsWith("고른")) session.SetMode(LockMode.Selected);
+        if (what.StartsWith("한 메모")) session.Open(view.All[1], view.Vault.Unlock(Old));
+        if (what.StartsWith("암호"))
+        {
+            List<string> skipped;
+            view.Vault.ChangePassword(view.Vault.Unlock(Old, view.Notes), password = New, view.Notes, out skipped);
+            Assert.Empty(skipped);
+        }
+
+        session.LockNow();  // 지금 잠그기, 자동 잠금, 윈도우 잠금, 절전
+        view.SaveAll();     // 종료, 윈도우 종료
+        Recover(password, 3);
+    }
+
+    [Fact]
+    public void OnlyNoteDraft_writesWindowTextIntoNotes()
+    {
+        // 창 코드가 메모의 글을 직접 바꾸면 위 규칙을 지나치게 된다
+        var files = Directory.GetFiles(Path.Combine(SourceDir(), "../../src/JjokPin"), "*.cs");
+        Assert.Contains(files, f => Path.GetFileName(f) == "NoteForm.cs");
+        foreach (var f in files)
+            Assert.False(System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"\bnote\.Text\s*[+]?=(?!=)", System.Text.RegularExpressions.RegexOptions.IgnoreCase), f);
+    }
+
+    static string SourceDir([CallerFilePath] string path = "") => Path.GetDirectoryName(path);
 }
