@@ -113,13 +113,13 @@ namespace JjokPin
             return Prompt(title, message, new[] { "마스터 암호" }, null, "확인", v => (keys = vault.Unlock(v[0], Notes)) == null ? Wrong : null) ? keys : null;
         }
 
-        static string CheckNew(string first, string second) => Vault.Weakness(first) ?? (first == second ? null : "두 암호가 서로 다릅니다.");
+        static string CheckNew(string first, string second) => Vault.Refuse(first) ?? (first == second ? null : "두 암호가 서로 다릅니다.");
 
         public Keyring CreatePassword()
         {
             Keyring keys = null;
             var ok = Prompt("마스터 암호 정하기",
-                "잠긴 메모를 모두 이 암호 하나로 엽니다.\n8자 이상, 숫자만으로는 정할 수 없습니다.\n이미 적어 둔 비밀번호는 예전 파일이 어딘가 남아 있을 수 있으니,\n잠근 뒤에 새 비밀번호로 바꾸는 것이 안전합니다.",
+                "잠긴 메모를 모두 이 암호 하나로 엽니다.\n이미 적어 둔 비밀번호는 예전 파일이 어딘가 남아 있을 수 있으니,\n잠근 뒤에 새 비밀번호로 바꾸는 것이 안전합니다.",
                 new[] { "새 암호", "새 암호 다시" }, Forget, "정하기", v =>
                 {
                     var reason = CheckNew(v[0], v[1]);

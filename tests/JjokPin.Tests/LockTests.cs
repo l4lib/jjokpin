@@ -68,13 +68,29 @@ public sealed class LockTests : IDisposable
     }
 
     [Theory]
-    [InlineData("1234", false)]
-    [InlineData("123456789012", false)]
-    [InlineData("short7!", false)]
-    [InlineData("aaaaaaaaaa", false)]
-    [InlineData("우리집 고양이 이름", true)]
-    [InlineData("correct horse", true)]
-    public void WeakPasswords_areRefused(string password, bool ok) => Assert.Equal(ok, Vault.Weakness(password) == null);
+    [InlineData("1")]
+    [InlineData("1234")]
+    [InlineData("aaaa")]
+    [InlineData(" ")]
+    [InlineData("가")]
+    [InlineData("우리집 고양이 이름")]
+    public void AnyPasswordButEmpty_isAccepted_andOpensAgain(string password)
+    {
+        Assert.Null(Vault.Refuse(password));
+        var store = Store();
+        var a = Add(store, Body(0));
+        var vault = Open(store);
+        Assert.Empty(vault.LockEverything(vault.Create(Old, LockMode.All), new List<Note> { a })); // 전에 정한 암호
+        List<string> skipped;
+        vault.ChangePassword(vault.Unlock(Old), password, new List<Note> { a }, out skipped);
+        Assert.Empty(skipped);
+        Assert.Null(Open(Store()).Unlock(Old));
+        Assert.Null(Open(Store()).Unlock(password + "x"));
+        Recover(password, 1);
+    }
+
+    [Fact]
+    public void EmptyPassword_isRefused() => Assert.NotNull(Vault.Refuse(""));
 
     [Fact]
     public void SamePassword_typedAsDecomposedHangul_opens()

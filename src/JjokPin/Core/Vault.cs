@@ -29,7 +29,6 @@ namespace JjokPin.Core
     /// </summary>
     public sealed class Vault
     {
-        public const int MinPassword = 8;
         readonly NoteStore store;
         readonly int iterations;
 
@@ -60,13 +59,7 @@ namespace JjokPin.Core
         }
 
         /// <summary>쓸 수 없는 암호면 이유, 괜찮으면 null.</summary>
-        public static string Weakness(string password)
-        {
-            if (password.Length < MinPassword) return "암호는 " + MinPassword + "자 이상으로 정해 주세요.";
-            if (password.All(char.IsDigit)) return "숫자만으로는 금방 풀립니다. 글자를 섞어 주세요.";
-            if (password.Distinct().Count() < 4) return "같은 글자가 너무 많습니다. 다르게 정해 주세요.";
-            return null;
-        }
+        public static string Refuse(string password) => password.Length == 0 ? "새 암호를 넣어 주세요." : null;
 
         void Reload()
         {
