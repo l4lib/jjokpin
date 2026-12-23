@@ -272,8 +272,8 @@ public sealed class LockTests : IDisposable
         var notes = new List<Note> { Add(store, Body(0)), Add(store, Body(1)) };
         var gone = Add(store, Body(2));
         store.MoveToTrash(gone);
-        File.WriteAllText(Path.Combine(Notes, notes[0].Id + ".md.tmp"), Secret);           // 저장 중에 꺼졌을 때 남는 파일
-        File.WriteAllText(Path.Combine(Notes, notes[1].Id + ".md~RF12ab.TMP"), Secret);    // 윈도우가 바꿔치기 중에 만드는 파일
+        File.WriteAllText(Path.Combine(Notes, notes[0].Id + ".md.tmp"), Body(0));          // 저장 중에 꺼졌을 때 남는 파일
+        File.WriteAllText(Path.Combine(Notes, notes[1].Id + ".md~RF12ab.TMP"), Body(1));   // 윈도우가 바꿔치기 중에 만드는 파일
         var vault = Open(store);
         var keys = vault.Create(Old, LockMode.All);
         Assert.Empty(vault.LockEverything(keys, notes));
@@ -741,20 +741,60 @@ public sealed class LockTests : IDisposable
     [Theory]
     [InlineData(LockMode.All)]
     [InlineData(LockMode.Selected)]
-    public void LeftoverBesideLockedNote_isDeletedOnlyWhenItsTextIsInTheNote(LockMode mode)
+    public void LeftoverBesideLockedNote_isDeletedOnlyWhenTheTextIsTheSame(LockMode mode)
     {
         var store = Store();
         var notes = new List<Note> { Add(store, Body(0)), Add(store, Body(1)), Add(store, Body(2)) };
         var vault = Open(store);
         var keys = vault.Create(Old, mode);
         foreach (var n in notes) vault.Lock(n, keys);
-        File.WriteAllText(PathIn(Notes, notes[0].Id + ".md.tmp"), Body(0).Substring(0, 6)); // 풀다가 꺼져 반만 쓴 파일
+        File.WriteAllText(PathIn(Notes, notes[0].Id + ".md.tmp"), Body(0));
+        File.WriteAllText(PathIn(Notes, notes[0].Id + ".md~RF12ab.TMP"), Body(0).Substring(0, 6)); // 반만 쓴 파일도 다른 글이다
         File.WriteAllText(PathIn(Notes, notes[1].Id + ".md.tmp"), Body(7));
         File.WriteAllBytes(PathIn(Notes, notes[2].Id + ".md.tmp"), NotUtf8);
         Assert.Contains(notes[2].Id + ".md.tmp", Assert.Single(vault.Finish(keys, notes)));
         Assert.Equal(NotUtf8, File.ReadAllBytes(PathIn(Notes, notes[2].Id + ".md.tmp")));
         NoPlaintext(root);
-        Assert.Equal(new[] { Body(0), Body(1), Body(2), Body(7) }, Texts(Store(), Open(Store()), Old));
+        Assert.Equal(new[] { Body(0).Substring(0, 6), Body(0), Body(1), Body(2), Body(7) }.OrderBy(x => x, StringComparer.Ordinal), Texts(Store(), Open(Store()), Old));
+    }
+
+    [Theory]
+    [InlineData(".md.tmp", false)]
+    [InlineData(".md.tmp", true)]
+    [InlineData(".md~RF12ab.TMP", false)]
+    [InlineData(".md~RF12ab.TMP", true)]
+    public void LeftoverBesidePlainNote_isDeletedOnlyWhenTheTextIsTheSame(string extension, bool same)
+    {
+        var expected = same ? new[] { Body(0), Body(1) } : new[] { Body(0), Body(1), Body(1) + " 마지막에 친 글" };
+        var text = expected.Last();
+        // 전체 잠금. 휴지통도 같다
+        var store = Store();
+        var notes = new List<Note> { Add(store, Body(0)), Add(store, Body(1)) };
+        var gone = Add(store, Body(1));
+        store.MoveToTrash(gone);
+        File.WriteAllText(PathIn(Notes, notes[1].Id + extension), text);
+        File.WriteAllText(PathIn(Trash, gone.Id + extension), text);
+        var vault = Open(store);
+        var keys = vault.Create(Old, LockMode.All);
+        Assert.Empty(vault.LockEverything(keys, notes));
+        NoPlaintext(root);
+        Assert.Equal(expected.Length, notes.Count);
+        Assert.Equal(expected, Texts(Store(), Open(Store()), Old));
+        Assert.Equal(same ? 1 : 2, Directory.GetFiles(Trash, "*.locked").Length);
+
+        // 고른 메모 하나 잠그기: 잠그지 않은 메모 옆의 임시 파일은 건드리지 않는다
+        root = NewRoot();
+        store = Store();
+        notes = new List<Note> { Add(store, Body(0)), Add(store, Body(1)) };
+        File.WriteAllText(PathIn(Notes, notes[0].Id + extension), "보통 메모 옆");
+        File.WriteAllText(PathIn(Notes, notes[1].Id + extension), text);
+        vault = Open(store);
+        keys = vault.Create(Old, LockMode.Selected);
+        vault.Lock(notes[1], keys);
+        Assert.Empty(vault.Finish(keys, notes));
+        NoPlaintext(Notes, "둘째 줄 1");
+        Assert.Equal("보통 메모 옆", File.ReadAllText(PathIn(Notes, notes[0].Id + extension)));
+        Assert.Equal(expected, Texts(Store(), Open(Store()), Old));
     }
 
     [Fact]
@@ -780,7 +820,7 @@ public sealed class LockTests : IDisposable
         var cuts = CutEverywhere(
             s =>
             {
-                Add(s, Body(0));
+                File.WriteAllText(PathIn(Notes, Add(s, Body(0)).Id + ".md.tmp"), Body(3));
                 File.WriteAllText(PathIn(Notes, "20260101-000050.md.tmp"), Body(1));
                 File.WriteAllText(PathIn(Notes, "20260101-000050.md~RF12ab.TMP"), Body(2));
                 Open(s).Create(Old, LockMode.All);
@@ -788,7 +828,7 @@ public sealed class LockTests : IDisposable
             s => { var v = Open(s); v.Finish(v.Unlock(Old), s.LoadAll()); },
             k =>
             {
-                Assert.Equal(new[] { Body(0), Body(1), Body(2) }, Texts(Store(), Open(Store()), Old).Distinct());
+                Assert.Equal(new[] { Body(0), Body(1), Body(2), Body(3) }, Texts(Store(), Open(Store()), Old).Distinct());
                 NoPlaintext(root);
             });
         Assert.True(cuts >= 9, "끊은 곳 " + cuts);

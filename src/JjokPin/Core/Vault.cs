@@ -229,7 +229,7 @@ namespace JjokPin.Core
                 throw Differs(note);
             }
             File.SetLastWriteTime(plain, note.Modified);
-            DeleteOriginal(locked, plain, null);
+            DeleteOriginal(locked, plain);
             note.Encrypted = false;
             note.Key = note.Envelope = null;
             note.Meta.Alias = null;
@@ -239,9 +239,9 @@ namespace JjokPin.Core
         static IOException Differs(Note note) => new IOException("보통 파일로 쓴 글이 잠긴 파일의 글과 달라 잠긴 파일을 남겼습니다: " + note.Id + NoteStore.Locked);
 
         // 원본을 지우지 못하면 새로 만든 쪽을 치워 처음 상태로 돌아간다
-        void DeleteOriginal(string original, string copy, Action before)
+        void DeleteOriginal(string original, string copy)
         {
-            try { before?.Invoke(); store.Delete(original); }
+            try { store.Delete(original); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
                 try { store.Delete(copy); }
@@ -295,17 +295,13 @@ namespace JjokPin.Core
             byte[] payload;
             if (!Opens(File.ReadAllBytes(locked), master, out payload) || NoteStore.Utf8.GetString(payload) != text)
                 throw new IOException("암호화한 파일을 다시 열어 보니 글이 달랐습니다. 원래 파일은 그대로 두었습니다.");
-            DeleteOriginal(plain, locked, source != null ? (Action)null : () =>
-            {
-                foreach (var left in NoteStore.Leftovers(dir))
-                    if (string.Equals(left.Value, id, StringComparison.OrdinalIgnoreCase)) store.Delete(left.Key);
-            });
+            DeleteOriginal(plain, locked);
             return text;
         }
 
         /// <summary>
-        /// 짝이 되는 .md 가 없는 임시 파일을 정리한다. 하나뿐인 글일 수 있으므로, 잠긴 메모에 그대로 들어 있을 때만 지우고
-        /// 아니면 잠긴 메모로 만들어 남긴다. 새로 만든 메모의 id 를 돌려준다.
+        /// .md 를 잠근 뒤 남은 임시 파일을 정리한다. 하나뿐인 글일 수 있으므로, 잠긴 메모의 글과 같을 때만 지우고
+        /// 다르면 따로 잠긴 메모로 만들어 남긴다. 새로 만든 메모의 id 를 돌려준다.
         /// </summary>
         List<string> LockLeftovers(string dir, Keyring keys, List<string> failed)
         {
@@ -319,7 +315,7 @@ namespace JjokPin.Core
                     if (!pair && Mode != LockMode.All) return;
                     var text = pair ? TextOf(dir, id, keys) : null;
                     var there = TryRead(path);
-                    if (text != null && there != null && text.StartsWith(there, StringComparison.Ordinal)) { store.Delete(path); return; }
+                    if (text != null && there == text) { store.Delete(path); return; }
                     if (there == "") return;
                     var other = store.FreeId(id);
                     byte[] envelope, key;
@@ -361,11 +357,11 @@ namespace JjokPin.Core
                     note.HasPlainCopy = File.Exists(Path.Combine(store.NotesDir, note.Id + NoteStore.Plain));
                     if (added != null) notes.Add(store.LoadAll().Single(n => n.Id == added));
                 });
+            if (Mode == LockMode.All) foreach (var note in notes.Where(n => !n.Encrypted).ToArray()) Try(failed, () => Lock(note, keys));
             var rescued = LockLeftovers(store.NotesDir, keys, failed);
             if (rescued.Count > 0) notes.AddRange(store.LoadAll().Where(n => rescued.Contains(n.Id)));
             if (Mode != LockMode.All) return failed;
 
-            foreach (var note in notes.Where(n => !n.Encrypted).ToArray()) Try(failed, () => Lock(note, keys));
             var lockedTrash = new HashSet<string>(NoteStore.Ids(store.TrashDir, NoteStore.Locked), StringComparer.OrdinalIgnoreCase);
             foreach (var id in NoteStore.Ids(store.TrashDir, NoteStore.Plain))
                 Try(failed, () =>

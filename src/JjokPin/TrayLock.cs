@@ -190,7 +190,7 @@ namespace JjokPin
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(form, "잠그지 못했습니다. 메모는 그대로 있습니다.\n\n" + e.Message); return; }
             form.ShowContent(); // 다른 편집기로 고친 글이면 창의 글과 다르다
             form.SealNote();
-            RefreshList();
+            Report(session.Finish(keys), 0); // 저장하다 남은 임시 파일의 글도 잠근다
         }
 
         public void UnprotectNote(NoteForm form)
