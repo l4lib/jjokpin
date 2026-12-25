@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -100,7 +101,7 @@ namespace JjokPin
             ResumeLayout(false);
             PerformLayout();
             PlaceButtons();
-            var fit = FitToScreens(meta);
+            var fit = FirstBounds(meta, (int)Math.Round(scale * 96));
             Bounds = new Rectangle(fit.X, fit.Y, fit.Width, fit.Height);
             ApplyLook();
             ShowContent();
@@ -193,14 +194,23 @@ namespace JjokPin
             m.Result = (IntPtr)hit;
         }
 
-        static Box FitToScreens(NoteMeta m)
+        // 처음 띄울 때: 그사이 화면 배율이 바뀌었으면 크기를 맞추고, 커진 메모가 화면 밖으로 나가지 않게 한다
+        static Box FirstBounds(NoteMeta m, int dpi)
+        {
+            if (!m.FitDpi(dpi)) return FitToScreens(m);
+            var fit = FitToScreens(m, Geometry.Refit);
+            m.X = fit.X; m.Y = fit.Y; m.Width = fit.Width; m.Height = fit.Height;
+            return fit;
+        }
+
+        static Box FitToScreens(NoteMeta m, Func<Box, IList<Box>, Box> how = null)
         {
             var areas = Screen.AllScreens.OrderByDescending(s => s.Primary)
                 .Select(s => new Box(s.WorkingArea.X, s.WorkingArea.Y, s.WorkingArea.Width, s.WorkingArea.Height)).ToList();
             var p = areas[0];
             var x = m.X == int.MinValue ? p.X + 80 : m.X;
             var y = m.Y == int.MinValue ? p.Y + 80 : m.Y;
-            return Geometry.Fit(new Box(x, y, m.Width, m.Height), areas);
+            return (how ?? Geometry.Fit)(new Box(x, y, m.Width, m.Height), areas);
         }
 
         void RememberBounds()
@@ -302,9 +312,9 @@ namespace JjokPin
             var bar = high ? SystemColors.Control : Theme.Rgb(Theme.Dark ? Theme.P.DarkBar : Palette.NoteBar[color]);
             var ink = high ? SystemColors.ControlText : Theme.Rgb(Theme.P.Text);
             var soft = high ? SystemColors.ControlText : Theme.Rgb(Theme.P.BarText);
-            BackColor = body.BackColor = box.BackColor = locked.BackColor = back;
+            BackColor = body.BackColor = locked.BackColor = back;
             locked.ForeColor = high ? SystemColors.WindowText : Theme.Rgb(Theme.P.Text);
-            box.ForeColor = high ? SystemColors.WindowText : Theme.Rgb(Theme.P.Text);
+            box.SetColors(high ? SystemColors.WindowText : Theme.Rgb(Theme.P.Text), back);
             header.BackColor = bar;
             // 어두운 테마에서는 바탕이 같으므로 위쪽 줄로 메모 색을 알아볼 수 있게 한다
             header.Tag = Theme.Dark && !high ? (object)Theme.Rgb(Palette.NoteBody[color]) : null;
@@ -319,7 +329,6 @@ namespace JjokPin
                 old?.Dispose();
                 oldTitle?.Dispose();
             }
-            else box.Recolor();
             Opacity = Note.Meta.Opacity;
             TopMost = Note.Meta.TopMost;
             pin.Active = Note.Meta.TopMost;

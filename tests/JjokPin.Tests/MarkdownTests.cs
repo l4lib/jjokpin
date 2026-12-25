@@ -18,6 +18,70 @@ public sealed class MarkdownTests
         Assert.Equal(2, runs[0].Length);
     }
 
+    // ── 바뀐 줄만 다시 꾸미기 ──
+
+    static string Range(string was, string now, int head = int.MaxValue, int tail = int.MaxValue)
+    {
+        int from, to;
+        return Markdown.Changed(was, Markdown.Parse(was), now, Markdown.Parse(now), head, tail, out from, out to) ? now.Substring(from, to - from) : null;
+    }
+
+    [Theory]
+    [InlineData("제목\n하나\n둘\n셋", "제목\n하나\n둘x\n셋", "둘x\n")]
+    [InlineData("제목\n하나\n둘", "제목\n하나\n둘", null)]
+    [InlineData("제목\n하나\n둘\n셋", "제목\n하나둘\n셋", "하나둘\n")] // 줄을 합쳤다
+    [InlineData("제목\n가\n나\n다\n라", "제목\n가\n```\n나\n다\n라", "```\n나\n다\n라")] // 코드 블록을 열면 그 아래가 모두 바뀐다
+    [InlineData("제목\n가\n```\n나\n```\n라", "제목\n가\n```\n나\n``\n라", "``\n라")]
+    [InlineData("제목\n둘", "\n제목\n둘", "\n제목\n")] // 첫 줄이던 제목이 보통 줄이 된다
+    public void Changed_coversOnlyAffectedLines(string was, string now, string expected) => Assert.Equal(expected, Range(was, now));
+
+    [Fact]
+    public void Changed_sameTextTypedAgain_isStillCovered() => Assert.Equal("**나**\n", Range("가\n**나**\n다", "가\n**나**\n다", 2, 2));
+
+    // 글자마다 꾸밈을 붙여 두고 아무 데나 고친다. 새로 들어온 글자의 꾸밈은 알 수 없다(-1). 다시 꾸민 뒤에는 전부 다시 꾸민 것과 같아야 한다
+    [Fact]
+    public void Changed_afterRandomEdits_looksLikeStylingEverything()
+    {
+        var pieces = new[] { "a", " ", "\n", "**", "`", "```\n", "\n```\n", "# ", "- [ ] ", "- [x] 끝", "> ", "가나", "~~", "**굵게**\n", "\n\n" };
+        for (var seed = 0; seed < 300; seed++)
+        {
+            var random = new System.Random(seed);
+            var text = string.Concat(Enumerable.Range(0, 30).Select(i => pieces[random.Next(pieces.Length)]));
+            var shown = Looks(text);
+            for (var round = 0; round < 12; round++)
+            {
+                var was = text;
+                int head = int.MaxValue, tail = int.MaxValue;
+                for (var edits = random.Next(1, 4); edits > 0; edits--)
+                {
+                    var at = random.Next(text.Length + 1);
+                    var cut = random.Next(System.Math.Min(6, text.Length - at) + 1);
+                    var put = random.Next(4) == 0 ? text.Substring(at, cut) : random.Next(3) == 0 ? "" : pieces[random.Next(pieces.Length)];
+                    head = System.Math.Min(head, at);
+                    tail = System.Math.Min(tail, text.Length - at - cut);
+                    text = text.Substring(0, at) + put + text.Substring(at + cut);
+                    shown = shown.Take(at).Concat(Enumerable.Repeat(-1, put.Length)).Concat(shown.Skip(at + cut)).ToArray();
+                }
+                int from, to;
+                var full = Looks(text);
+                if (Markdown.Changed(was, Markdown.Parse(was), text, Markdown.Parse(text), head, tail, out from, out to))
+                {
+                    Assert.True(from == 0 || text[from - 1] == '\n');
+                    Assert.True(to == text.Length || text[to - 1] == '\n');
+                    for (var i = from; i < to; i++) shown[i] = full[i];
+                }
+                Assert.Equal(full, shown);
+            }
+        }
+    }
+
+    static int[] Looks(string text)
+    {
+        var looks = new int[text.Length];
+        foreach (var run in Markdown.Parse(text)) for (var i = run.Start; i < run.Start + run.Length; i++) looks[i] = (int)run.Style * 4 + run.Heading;
+        return looks;
+    }
+
     [Fact]
     public void FirstLine_isTheTitle_onlyWithoutMarkdown()
     {

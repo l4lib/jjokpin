@@ -54,6 +54,30 @@ public sealed class LockTests : IDisposable
         }
     }
 
+    // 디스크가 꽉 차 파일이 아직 없는 새 잠금 메모도 암호를 바꾸면 새 암호로 열려야 한다
+    [Fact]
+    public void NoteNotYetOnDisk_followsThePasswordChange()
+    {
+        var store = Store();
+        store.EnsureWritable();
+        var vault = Open(store);
+        var keys = vault.Create(Old, LockMode.All);
+        var note = store.New(Now, keys.Current);
+        store.BeforeDisk = what => { if (what.EndsWith(".json.tmp")) throw new IOException("꽉 참"); };
+        Assert.Throws<IOException>(() => store.Save(note));
+        Assert.Empty(Directory.GetFiles(Notes));
+        store.BeforeDisk = null;
+        List<string> skipped;
+        vault.ChangePassword(keys, New, new[] { note }, out skipped);
+        note.Text = Body(1);
+        store.Save(note);
+        NoPlaintext(root);
+        var again = Store().LoadAll().Single();
+        vault = Open(Store());
+        Assert.Equal(OpenResult.Ok, vault.Open(again, vault.Unlock(New)));
+        Assert.Equal(Body(1), again.Text);
+    }
+
     // ── 암호와 파일 모양 ──
 
     [Fact]

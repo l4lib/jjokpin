@@ -204,6 +204,48 @@ namespace JjokPin.Core
             return runs;
         }
 
+        /// <summary>
+        /// 지난번 꾸민 글(was, before)에서 지금 글(now, after)로 오며 다시 꾸밀 곳. 바뀐 글과 꾸밈이 달라진 글을 덮는 온전한 줄들이다.
+        /// 코드 블록을 여닫으면 그 아래 줄의 꾸밈도 달라지므로 함께 들어간다. 다시 꾸밀 곳이 없으면 false.
+        /// </summary>
+        /// <param name="head">앞에서부터 손대지 않은 것이 확실한 글자 수. 같은 글을 지우고 다시 넣으면 비교로는 알 수 없어 따로 받는다.</param>
+        /// <param name="tail">뒤에서부터 손대지 않은 것이 확실한 글자 수.</param>
+        public static bool Changed(string was, List<MdRun> before, string now, List<MdRun> after, int head, int tail, out int from, out int to)
+        {
+            int common = Math.Min(was.Length, now.Length), first = 0, last = 0;
+            while (first < common && was[first] == now[first]) first++;
+            while (last < common - first && was[was.Length - 1 - last] == now[now.Length - 1 - last]) last++;
+            var same = first == was.Length && first == now.Length;
+            from = Math.Min(first, head);
+            to = Math.Max(same ? 0 : now.Length - last, now.Length - tail);
+            same &= from > to;
+
+            // 글은 그대로인데 꾸밈이 달라진 곳
+            int[] old = Looks(was.Length, before), look = Looks(now.Length, after);
+            for (var i = 0; i < now.Length; i++)
+            {
+                if (i >= first && i < now.Length - last) continue;
+                if (look[i] == old[i < first ? i : i - now.Length + was.Length]) continue;
+                from = Math.Min(from, i);
+                to = Math.Max(to, i + 1);
+                same = false;
+            }
+            if (same) return false;
+            to = Math.Max(from, to);
+            from = from <= 0 ? 0 : now.LastIndexOf('\n', from - 1) + 1;
+            var end = now.IndexOf('\n', to);
+            to = end < 0 ? now.Length : end + 1;
+            return true;
+        }
+
+        static int[] Looks(int length, List<MdRun> runs)
+        {
+            var looks = new int[length];
+            foreach (var run in runs)
+                for (var i = run.Start; i < run.Start + run.Length; i++) looks[i] = (int)run.Style << 2 | run.Heading;
+            return looks;
+        }
+
         /// <summary>한 줄에서 꾸밈 기호를 뺀 글(목록에 보여 줄 제목). 번호 목록의 번호는 남긴다. 기호뿐인 줄은 그대로 돌려준다.</summary>
         public static string Plain(string line)
         {

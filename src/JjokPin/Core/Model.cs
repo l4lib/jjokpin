@@ -16,6 +16,8 @@ namespace JjokPin.Core
         [DataMember] public int Y = int.MinValue;
         [DataMember] public int Width = 340;
         [DataMember] public int Height = 300;
+        /// <summary>Width 와 Height 를 잰 화면 배율(100% = 96). 0 이면 이 값이 없던 판에서 만든 것이라 배율을 모른다.</summary>
+        [DataMember(EmitDefaultValue = false)] public int Dpi;
         [DataMember] public double Opacity = 1.0;
         [DataMember] public float FontSize = DefaultFont;
         [DataMember] public bool TopMost;
@@ -37,6 +39,17 @@ namespace JjokPin.Core
         {
             s = System.Text.RegularExpressions.Regex.Replace(s ?? "", @"\s+", " ").Trim();
             return s.Length == 0 ? null : s.Length > MaxAlias ? s.Substring(0, MaxAlias) : s;
+        }
+
+        /// <summary>지금 화면 배율에 맞게 크기를 바꾼다. 배율이 그대로거나 전의 배율을 모르면 크기는 그대로 둔다. 바꿨으면 true.</summary>
+        public bool FitDpi(int now)
+        {
+            var was = Dpi;
+            Dpi = now;
+            if (was == now || was < 48 || was > 960) return false; // 손으로 고쳐 망가진 값은 모르는 것으로 본다
+            Width = (int)System.Math.Min(short.MaxValue, System.Math.Round((double)Width * now / was));
+            Height = (int)System.Math.Min(short.MaxValue, System.Math.Round((double)Height * now / was));
+            return true;
         }
 
         public void Normalize(int colorCount)

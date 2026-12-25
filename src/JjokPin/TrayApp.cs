@@ -96,10 +96,9 @@ namespace JjokPin
 
         public void NewNote()
         {
-            Note note;
             if (vault.Mode == LockMode.All && !session.UnlockAll()) return; // 전체 잠금에서는 새 메모도 처음부터 암호화한다
-            try { note = store.Create(DateTime.Now, vault.Mode == LockMode.All ? session.Ring.Current : null); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { SaveFailed(e); return; }
+            // 디스크가 꽉 차 저장하지 못해도 창은 띄운다. 글은 다른 메모처럼 창에 들고 있다가 저장할 수 있을 때 저장한다
+            var note = store.New(DateTime.Now, vault.Mode == LockMode.All ? session.Ring.Current : null);
 
             // 겹쳐 보이지 않게 조금씩 비켜서 띄운다
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -109,6 +108,7 @@ namespace JjokPin
             {
                 note.Meta.Width = (int)(note.Meta.Width * g.DpiX / 96f);
                 note.Meta.Height = (int)(note.Meta.Height * g.DpiY / 96f);
+                note.Meta.Dpi = (int)Math.Round(g.DpiX);
             }
             note.Meta.X = area.X + (area.Width - note.Meta.Width) / 2 + step;
             note.Meta.Y = area.Y + area.Height / 4 + step;

@@ -17,7 +17,7 @@ static class ImeCheck
     [DllImport("imm32.dll", CharSet = CharSet.Unicode)] static extern int ImmGetCompositionStringW(IntPtr context, int index, byte[] text, int length);
     [DllImport("imm32.dll")] static extern bool ImmNotifyIME(IntPtr context, int action, int index, int value);
 
-    static int failed;
+    static int failed, Rounds = 1, First; // ImeCheck 배수 첫씨앗: 무작위 시험을 더 오래 한다
     static void Check(string name, bool ok, string more = "") { if (!ok) failed++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name + " " + more); }
     static void Pump(int ms) { for (var w = Stopwatch.StartNew(); w.ElapsedMilliseconds < ms; System.Threading.Thread.Sleep(5)) Application.DoEvents(); }
 
@@ -38,9 +38,51 @@ static class ImeCheck
     static string Typing(Control box) => Ime(box, c => { var b = new byte[64]; var n = ImmGetCompositionStringW(c, 8, b, b.Length); return n > 0 ? System.Text.Encoding.Unicode.GetString(b, 0, n) : ""; });
     static bool Type(Control box, string text) => Ime(box, c => ImmSetCompositionStringW(c, 9, text, text.Length * 2, IntPtr.Zero, 0)); // SCS_SETSTR
 
-    [STAThread]
-    static int Main()
+    static void Undo(Control box) => SendMessage(box.Handle, 0xC7, IntPtr.Zero, IntPtr.Zero); // EM_UNDO
+
+    /// <summary>바뀐 줄만 꾸민 모양이 전부 다시 꾸민 모양과 같은지. 아무 데나 여러 번 고쳐 본다.</summary>
+    static void Partial(NoteEditor box, Action all)
     {
+        var pieces = new[] { "a", " ", "\n", "**", "`c`", "```\n", "# ", "- [ ] ", "- [x] 끝", "> ", "가나", "**굵게**\n", "" };
+        var bad = 0;
+        for (var seed = First; seed < First + 6 * Rounds; seed++)
+        {
+            var random = new Random(seed);
+            box.Text = "제목\n# 큰 제목\n본문 **굵게**\n```\n코드\n```\n- [ ] 할 일\n끝";
+            Pump(60);
+            for (var i = 0; i < 25; i++)
+            {
+                for (var edits = random.Next(1, 3); edits > 0; edits--)
+                {
+                    var at = random.Next(box.TextLength + 1);
+                    box.Select(at, random.Next(Math.Min(5, box.TextLength - at) + 1));
+                    var how = random.Next(8);
+                    if (how == 0) Undo(box);
+                    else if (how == 1) SendMessage(box.Handle, 0x102, (IntPtr)"a*`- "[random.Next(5)], IntPtr.Zero); // WM_CHAR
+                    else if (how == 2 && box.SelectionStart > 0) SendMessage(box.Handle, 0x102, (IntPtr)8, IntPtr.Zero); // Backspace
+                    else if (how > 3) box.SelectedText = pieces[random.Next(pieces.Length)];
+                    else
+                    {
+                        box.SelectedText = box.SelectedText;
+                        box.ClearUndo(); // 같은 글로 덮은 것을 되돌리면 글이 그대로라 어디인지 알 수 없다. 그 줄은 다음에 고칠 때 꾸민다
+                    }
+                }
+                Pump(300);
+                var part = box.Rtf;
+                var text = box.Text;
+                all();
+                if (part == box.Rtf) continue;
+                if (bad++ == 0) Console.WriteLine("seed " + seed + " step " + i + "\n" + text.Replace("\n", "|") + "\n" + part + "\n---\n" + box.Rtf);
+            }
+        }
+        Check("changed lines only: looks like styling everything", bad == 0, bad + "/" + 150 * Rounds);
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length > 0) Rounds = int.Parse(args[0]);
+        if (args.Length > 1) First = int.Parse(args[1]);
         using (var form = new Form { Width = 500, Height = 300, StartPosition = FormStartPosition.CenterScreen })
         using (var body = new Font("Tahoma", 12))
         using (var title = new Font("Tahoma", 16, FontStyle.Bold))
@@ -131,6 +173,38 @@ static class ImeCheck
             box.PreProcessMessage(ref enter);
             Pump(300);
             Check("Enter continues the list", box.Text.EndsWith("- 하나\n- "), box.Text.Replace("\n", "|"));
+
+            // 색과 글꼴을 바꾸는 것은 되돌리기 단계를 남기지 않는다
+            fresh();
+            box.ClearUndo();
+            box.SelectedText = " abc";
+            Pump(400);
+            using (var bigBody = new Font("Tahoma", 15))
+            using (var bigTitle = new Font("Tahoma", 19, FontStyle.Bold))
+            {
+                box.SetColors(Color.Black, Color.LightYellow);
+                box.SetColors(Color.DarkBlue, Color.LightPink);
+                box.SetFonts(bigBody, bigTitle, 30);
+                Pump(400);
+                Undo(box);
+                Check("look changes: one undo takes the text back", box.Text == "제목\n본문", box.Text.Replace("\n", "|"));
+                box.SetFonts(body, title, 24);
+                Undo(box); // 되돌릴 것이 없거나, 되돌린 것을 다시 하는 판이 있다
+            }
+
+            fresh();
+            Partial(box, () => box.SetFonts(body, title, 24));
+
+            // 긴 메모에서 글자 하나를 치면 그 줄만 꾸민다
+            fresh();
+            box.Text = string.Join("\n", Enumerable.Range(0, 1000).Select(i => "- [ ] " + i + " 긴 메모 **굵게** 줄 `c` ~~x~~"));
+            Pump(500);
+            box.Select(box.TextLength, 0);
+            Pump(500);
+            box.SelectedText = "a";
+            var longest = 0L;
+            for (var until = Stopwatch.StartNew(); until.ElapsedMilliseconds < 600;) { var w = Stopwatch.StartNew(); Application.DoEvents(); longest = Math.Max(longest, w.ElapsedMilliseconds); }
+            Check("1000 lines: one letter is quick", longest < 500, longest + "ms");
 
             // 맨 끝에 둔다: 조합하던 글자가 입력기에 남아 다음 시험에 섞인다
             fresh();

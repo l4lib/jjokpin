@@ -20,7 +20,25 @@ namespace JjokPin.Core
                 var titleVisible = w.Y >= a.Y && w.Y <= a.Y + a.Height - grabHeight;
                 if (overlapX >= grabWidth && titleVisible) return w;
             }
-            var p = areas[0];
+            return Inside(w, areas[0]);
+        }
+
+        /// <summary>화면 배율이 바뀌어 크기가 달라진 창을, 가장 많이 걸친 화면 안에 다 보이게 옮긴다. 화면보다 크면 줄인다.</summary>
+        public static Box Refit(Box w, IList<Box> areas)
+        {
+            var best = areas[0];
+            long most = 0;
+            foreach (var a in areas)
+            {
+                long across = System.Math.Min(w.X + w.Width, a.X + a.Width) - System.Math.Max(w.X, a.X);
+                long down = System.Math.Min(w.Y + w.Height, a.Y + a.Height) - System.Math.Max(w.Y, a.Y);
+                if (across > 0 && down > 0 && across * down > most) { most = across * down; best = a; }
+            }
+            return Inside(w, best);
+        }
+
+        static Box Inside(Box w, Box p)
+        {
             var width = System.Math.Min(w.Width, p.Width);
             var height = System.Math.Min(w.Height, p.Height);
             var x = System.Math.Max(p.X, System.Math.Min(w.X, p.X + p.Width - width));

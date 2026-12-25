@@ -35,7 +35,9 @@ namespace JjokPin
                 try { store.EnsureWritable(); }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
-                    MessageBox.Show("이 폴더에는 저장할 수 없습니다.\nJjokPin.exe 를 문서 폴더처럼 쓸 수 있는 곳으로 옮겨 주세요.\n\n" + e.Message,
+                    MessageBox.Show((NoteStore.DiskFull(e)
+                            ? "디스크에 남은 공간이 없어 쪽핀을 켤 수 없습니다.\n공간을 비운 뒤 다시 켜 주세요. 저장된 메모는 그대로 있습니다.\n\n"
+                            : "이 폴더에는 저장할 수 없습니다.\nJjokPin.exe 를 문서 폴더처럼 쓸 수 있는 곳으로 옮겨 주세요.\n\n") + e.Message,
                         "쪽핀", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }

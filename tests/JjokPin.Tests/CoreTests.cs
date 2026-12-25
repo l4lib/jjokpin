@@ -135,6 +135,107 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal("가나\r\na", again.Text);
     }
 
+    // ── 디스크가 꽉 찼을 때 ──
+
+    static IOException Full() => new IOException("꽉 참", unchecked((int)0x80070070));
+
+    [Fact]
+    public void DiskFull_isToldApart()
+    {
+        Assert.True(NoteStore.DiskFull(Full()));
+        Assert.True(NoteStore.DiskFull(new IOException("", unchecked((int)0x80070027))));
+        Assert.False(NoteStore.DiskFull(new IOException("다른 까닭")));
+        Assert.False(NoteStore.DiskFull(new UnauthorizedAccessException()));
+    }
+
+    [Fact]
+    public void NewNote_onFullDisk_leavesNoFile_andIsSavedLater()
+    {
+        var store = Store();
+        store.EnsureWritable();
+        var note = store.New(Now);
+        var second = store.New(Now);
+        Assert.NotEqual(note.Id, second.Id); // 파일이 아직 없어도 이름이 겹치지 않는다
+        store.BeforeDisk = what => { if (what.EndsWith(".json.tmp")) throw Full(); };
+        Assert.Throws<IOException>(() => store.Save(note));
+        Assert.Throws<IOException>(() => store.Save(note));
+        Assert.Empty(Directory.GetFiles(Path.Combine(root, "notes")));
+        note.Text = "공간이 없을 때 쓴 글";
+        Assert.Throws<IOException>(() => store.Save(note));
+        Assert.Equal("공간이 없을 때 쓴 글", File.ReadAllText(NotePath(note.Id + ".md"))); // 글이 든 파일은 지우지 않는다
+        store.BeforeDisk = null;
+        store.Save(note);
+        store.Save(second);
+        Assert.Equal(new[] { "", "공간이 없을 때 쓴 글" }, Texts());
+    }
+
+    [Fact]
+    public void EmptiedNote_onFullDisk_keepsItsFile()
+    {
+        var store = Store();
+        var note = store.Create(Now);
+        note.Text = "글";
+        store.Save(note);
+        note.Text = "";
+        store.BeforeDisk = what => { if (what.EndsWith(".json.tmp")) throw Full(); };
+        Assert.Throws<IOException>(() => store.Save(note));
+        Assert.True(File.Exists(NotePath(note.Id + ".md")) && File.Exists(NotePath(note.Id + ".json")));
+    }
+
+    // ── 화면 배율 ──
+
+    [Fact]
+    public void OldLook_withoutDpi_keepsItsSize_andNewLookFollowsTheScale()
+    {
+        Store().EnsureWritable();
+        File.WriteAllText(NotePath("a.md"), "옛 판 메모");
+        File.WriteAllText(NotePath("a.json"), "{\"Color\":2,\"Height\":301,\"Width\":341,\"X\":10,\"Y\":20}");
+        var note = Store().LoadAll().Single();
+        Assert.Equal(0, note.Meta.Dpi);
+        Assert.False(note.Meta.FitDpi(192)); // 언제 배율로 만든 것인지 모르므로 그대로 둔다
+        Assert.Equal((341, 301), (note.Meta.Width, note.Meta.Height));
+        Store().Save(note);
+        note = Store().LoadAll().Single();
+        Assert.False(note.Meta.FitDpi(192));
+        Assert.True(note.Meta.FitDpi(144));
+        Assert.Equal((256, 226, 144), (note.Meta.Width, note.Meta.Height, note.Meta.Dpi));
+        Assert.Equal("옛 판 메모", note.Text);
+    }
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(3)]
+    [InlineData(int.MaxValue)]
+    public void BrokenDpi_isTakenAsUnknown(int dpi)
+    {
+        var look = new NoteMeta { Dpi = dpi };
+        Assert.False(look.FitDpi(96));
+        Assert.Equal((340, 300, 96), (look.Width, look.Height, look.Dpi));
+    }
+
+    [Fact]
+    public void ScaleThereAndBack_keepsTheSize()
+    {
+        foreach (var dpi in new[] { 120, 144, 168, 192, 240 })
+            for (var width = 180; width < 900; width++)
+            {
+                var look = new NoteMeta { Width = width, Dpi = 96 };
+                Assert.True(look.FitDpi(dpi) && look.FitDpi(96));
+                Assert.Equal(width, look.Width);
+            }
+    }
+
+    [Fact]
+    public void Refit_keepsTheWholeNoteOnItsOwnScreen()
+    {
+        var screens = new[] { new Box(0, 0, 1920, 1040), new Box(1920, 0, 1920, 1080) };
+        Assert.Equal(new Box(100, 50, 680, 600), Geometry.Refit(new Box(100, 50, 680, 600), screens));
+        Assert.Equal(new Box(1240, 440, 680, 600), Geometry.Refit(new Box(1500, 700, 680, 600), screens));
+        Assert.Equal(new Box(3160, 480, 680, 600), Geometry.Refit(new Box(3400, 700, 680, 600), screens));
+        Assert.Equal(new Box(0, 0, 1920, 1040), Geometry.Refit(new Box(100, 50, 2400, 1600), screens));
+        Assert.Equal(new Box(1240, 440, 680, 600), Geometry.Refit(new Box(9000, 9000, 680, 600), screens));
+    }
+
     // ── 저장하다 남은 .md.tmp ──
 
     string[] Texts() => Store().LoadAll().Select(n => n.Text).OrderBy(t => t, StringComparer.Ordinal).ToArray();

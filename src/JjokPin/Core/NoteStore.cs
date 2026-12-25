@@ -24,6 +24,9 @@ namespace JjokPin.Core
 
         public NoteStore(string root) { Root = root; }
 
+        /// <summary>디스크에 남은 공간이 없어서 난 오류인지. ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL</summary>
+        public static bool DiskFull(Exception e) => e is IOException && ((e.HResult & 0xFFFF) == 112 || (e.HResult & 0xFFFF) == 39);
+
         /// <summary>폴더를 만들고 실제로 쓸 수 있는지 확인한다. 쓸 수 없으면 예외.</summary>
         public void EnsureWritable()
         {
@@ -202,21 +205,31 @@ namespace JjokPin.Core
             return found;
         }
 
-        /// <summary>빈 메모를 만든다. 마스터 키를 주면 처음부터 암호화한 파일로 만든다.</summary>
+        /// <summary>빈 메모를 만들어 저장한다.</summary>
         public Note Create(DateTime now, MasterKey master = null)
         {
-            Directory.CreateDirectory(NotesDir);
+            var note = New(now, master);
+            Save(note);
+            return note;
+        }
+
+        /// <summary>빈 메모를 만든다. 파일은 저장할 때 생긴다. 마스터 키를 주면 처음부터 암호화한 파일로 저장한다.</summary>
+        public Note New(DateTime now, MasterKey master = null)
+        {
             var stem = now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
             var note = new Note { Id = FreeId(stem), Modified = now };
+            given.Add(note.Id);
             if (master != null)
             {
                 note.Encrypted = true;
                 note.Key = LockFile.Random(32);
                 note.Envelope = LockFile.Wrap(LockFile.NoteKind, master, note.Key);
             }
-            Save(note);
             return note;
         }
+
+        // 이번에 켠 뒤 새 메모에 준 이름. 아직 저장하지 못한 메모끼리 이름이 겹치지 않게 한다
+        readonly HashSet<string> given = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         internal string FreeId(string stem)
         {
@@ -227,6 +240,7 @@ namespace JjokPin.Core
 
         bool Exists(string id)
         {
+            if (given.Contains(id)) return true;
             foreach (var dir in new[] { NotesDir, TrashDir })
                 foreach (var extension in new[] { Plain, Locked })
                     if (File.Exists(Path.Combine(dir, id + extension))) return true;
@@ -237,6 +251,7 @@ namespace JjokPin.Core
         public void Save(Note note, bool text = true)
         {
             Directory.CreateDirectory(NotesDir);
+            string blank = null; // 이번에 새로 만든 빈 글 파일
             // 잠긴 메모는 글을 모르므로 글 파일에 손대지 않고 모양만 저장한다
             if (text && !note.Sealed && !note.ReadOnly)
             {
@@ -244,12 +259,21 @@ namespace JjokPin.Core
                 var now = note.Text;
                 if (now != note.SavedText || !File.Exists(path))
                 {
+                    if (now.Length == 0 && !File.Exists(path)) blank = path;
                     if (note.Encrypted) WriteLocked(path, note.Envelope, note.Key, now);
                     else WriteAtomic(path, Utf8.GetBytes(now));
                     note.SavedText = now;
                 }
             }
-            WriteAtomic(Path.Combine(NotesDir, note.Id + ".json"), ToJson(note.Meta));
+            var look = Path.Combine(NotesDir, note.Id + ".json");
+            try { WriteAtomic(look, ToJson(note.Meta)); }
+            catch (Exception e) when (blank != null && (e is IOException || e is UnauthorizedAccessException))
+            {
+                // 디스크가 꽉 차 새 메모를 다 만들지 못했다. 빈 파일을 남기면 다음에 켤 때 빈 메모가 하나 더 보인다
+                try { Delete(blank); if (!File.Exists(look)) Delete(look + ".tmp"); }
+                catch (Exception again) when (again is IOException || again is UnauthorizedAccessException) { }
+                throw;
+            }
         }
 
         /// <summary>암호화해 임시 파일에 쓰고, 그 파일을 다시 읽어 같은 글이 나올 때만 바꿔 넣는다.</summary>

@@ -18,6 +18,12 @@ namespace JjokPin
         bool styling;
         int lines = -1, linePixels;
         Color styledColor, styledBack;
+        // 지난번에 꾸민 글과 꾸밈. null 이면 다음에 전부 다시 꾸민다
+        string styledText;
+        System.Collections.Generic.List<MdRun> styledRuns;
+        // 그 뒤로 손대지 않은 글자 수(앞에서부터, 뒤에서부터)와, 지금 고른 곳의 앞뒤 글자 수
+        int head = int.MaxValue, tail = int.MaxValue, caretHead, caretTail;
+        int quiet;
         /// <summary>참이면 복사한 글을 클립보드 기록에서 빼고 30초 뒤 지운다.</summary>
         public bool Secret;
         readonly Timer settle = new Timer { Interval = 250 };
@@ -63,6 +69,9 @@ namespace JjokPin
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref IntPtr lParam);
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref Point lParam);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref CharFormat2 lParam);
+
+        [StructLayout(LayoutKind.Sequential)] struct Range { public int Min, Max; }
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref Range lParam);
 
         // 윈도우 ITextDocument. 쓰는 것은 Undo 뿐이라 앞의 15개는 자리만 맞춘다.
         [ComImport, Guid("8CC497C0-A1DF-11CE-8098-00AA0047BE5D"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
@@ -117,8 +126,8 @@ namespace JjokPin
             bodyFont = body;
             titleFont = title;
             linePixels = lineHeight;
-            Font = body;
-            Restyle();
+            Quietly(() => Font = body);
+            RestyleAll();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -127,26 +136,70 @@ namespace JjokPin
             // 한글을 칠 때 윈도우가 글꼴을 마음대로 바꾸지 않게 한다 (IMF_AUTOFONT, IMF_DUALFONT 끔)
             var options = (long)SendMessage(Handle, 0x479, IntPtr.Zero, IntPtr.Zero);
             SendMessage(Handle, 0x478, IntPtr.Zero, (IntPtr)(options & ~0x82L));
-            Restyle();
+            RestyleAll();
+        }
+
+        // 글을 통째로 바꾸면 꾸밈이 모두 사라진다. 앞뒤가 같은 글이어도 전부 다시 꾸민다
+        public override string Text
+        {
+            get => base.Text;
+            set { styledText = null; base.Text = value; }
         }
 
         protected override void OnTextChanged(EventArgs e)
         {
             if (styling) return;
+            Touched(); // 고치기 전에 고른 곳
+            NoteCaret();
+            Touched(); // 고친 뒤의 커서
             base.OnTextChanged(e);
-            if (TextLength == 0) { if (titleFont != null && !composition.Active) SelectionFont = titleFont; lines = 0; return; }
+            if (TextLength == 0) { if (titleFont != null && !composition.Active) SelectionFont = titleFont; lines = 0; styledText = null; /* 지운 비밀 글을 들고 있지 않는다 */ return; }
             // 줄 수가 바뀔 때만 다시 꾸민다(한글 조합 중에 선택을 건드리면 입력이 끊긴다)
             if (IsHandleCreated && Text.Count(c => c == '\n') != lines) BeginInvoke((Action)Restyle);
             else if (IsHandleCreated) { settle.Stop(); settle.Start(); }
         }
 
-        /// <summary>글자색이 바뀌었을 때만 다시 꾸민다.</summary>
-        public void Recolor()
+        void Touched() { head = Math.Min(head, caretHead); tail = Math.Min(tail, caretTail); }
+
+        void NoteCaret()
         {
-            if (ForeColor != styledColor || BackColor != styledBack) Restyle();
+            if (styling || !IsHandleCreated) return;
+            var at = new Range();
+            SendMessage(Handle, 0x434, IntPtr.Zero, ref at); // EM_EXGETSEL
+            caretHead = at.Min;
+            caretTail = TextLength - at.Max;
         }
 
-        // 꾸밈은 실행 취소 기록에 남기지 않는다(Ctrl+Z 는 글만 되돌린다)
+        /// <summary>글자색과 바탕색을 바꾸고, 바뀌었을 때만 다시 꾸민다.</summary>
+        public void SetColors(Color fore, Color back)
+        {
+            Quietly(() =>
+            {
+                if (ForeColor != fore) ForeColor = fore;
+                if (BackColor != back) BackColor = back;
+            });
+            if (ForeColor != styledColor || BackColor != styledBack) RestyleAll();
+        }
+
+        // 꾸밈은 실행 취소 기록에 남기지 않는다(Ctrl+Z 는 글만 되돌린다). Font 나 ForeColor 를 바꾸는 것도 글 전체의 꾸밈이라 기록에 남는다
+        void Quietly(Action work)
+        {
+            var document = quiet++ == 0 && IsHandleCreated ? SuspendUndo() : null;
+            var was = styling;
+            styling = true;
+            try { work(); }
+            finally
+            {
+                styling = was;
+                quiet--;
+                if (document != null)
+                {
+                    document.Undo(-9999994, IntPtr.Zero); // tomResume
+                    Marshal.ReleaseComObject(document);
+                }
+            }
+        }
+
         ITextDocument SuspendUndo()
         {
             var ole = IntPtr.Zero;
@@ -162,32 +215,43 @@ namespace JjokPin
             finally { Marshal.Release(ole); }
         }
 
-        public void Restyle()
+        void RestyleAll() { styledText = null; Restyle(); }
+
+        /// <summary>지난번에 꾸민 뒤로 바뀐 줄만 다시 꾸민다.</summary>
+        void Restyle()
         {
             if (bodyFont == null || !IsHandleCreated || IsDisposed) return;
             if (composition.Active) { settle.Start(); return; } // 조합이 끝난 뒤에 꾸민다
-            styling = true;
+            var text = Text;
+            var runs = Markdown.Parse(text);
+            int from = 0, to = text.Length;
+            var needed = styledText == null || Markdown.Changed(styledText, styledRuns, text, runs, head, tail, out from, out to);
+            lines = text.Count(c => c == '\n');
+            styledText = text;
+            styledRuns = runs;
+            head = tail = int.MaxValue;
+            if (needed) Quietly(() => Restyle(text, runs, from, to));
+        }
+
+        void Restyle(string text, System.Collections.Generic.List<MdRun> runs, int from, int to)
+        {
             var start = SelectionStart;
             var length = SelectionLength;
             var scroll = Point.Empty;
             SendMessage(Handle, 0x4DD, IntPtr.Zero, ref scroll); // EM_GETSCROLLPOS
             SendMessage(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero); // WM_SETREDRAW 끔
-            var document = SuspendUndo();
             styledColor = ForeColor;
             styledBack = BackColor;
             try
             {
-                var text = Text;
-                lines = text.Count(c => c == '\n');
-                var runs = Markdown.Parse(text);
-                SelectAll();
+                Select(from, to - from);
                 SelectionFont = bodyFont;
                 SelectionColor = ForeColor; // 이미 있는 글에도 테마 글자색을 입힌다
                 var format = new ParaFormat2 { dwMask = 0x100 | 0x80, /* 줄 간격, 문단 뒤 여백 */ rgxTabs = new int[32], bLineSpacingRule = 3 };
                 format.cbSize = Marshal.SizeOf(typeof(ParaFormat2));
                 using (var g = CreateGraphics()) format.dyLineSpacing = (int)(linePixels * 1440 / g.DpiY);
                 SendMessage(Handle, 0x447, IntPtr.Zero, ref format); // EM_SETPARAFORMAT: 줄 간격
-                if (runs.Count > 0 && (runs[0].Style & MdStyle.Title) != 0)
+                if (from == 0 && runs.Count > 0 && (runs[0].Style & MdStyle.Title) != 0)
                 {
                     Select(0, runs[0].Length);
                     SelectionFont = titleFont;
@@ -195,20 +259,14 @@ namespace JjokPin
                     format.dySpaceAfter = 75;
                     SendMessage(Handle, 0x447, IntPtr.Zero, ref format);
                 }
-                ApplyMarkdown(text, runs, format);
+                ApplyMarkdown(text, runs.Where(r => r.Start >= from && r.Start < to), format);
                 Select(start, length);
                 if (text.Length == 0) SelectionFont = titleFont;
             }
             finally
             {
-                if (document != null)
-                {
-                    document.Undo(-9999994, IntPtr.Zero); // tomResume
-                    Marshal.ReleaseComObject(document);
-                }
                 SendMessage(Handle, 0x4DE, IntPtr.Zero, ref scroll); // EM_SETSCROLLPOS
                 SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
-                styling = false;
                 Invalidate();
             }
         }
@@ -240,7 +298,7 @@ namespace JjokPin
         }
 
         // 마크다운 구간마다 굵기·기울임·취소선·글꼴·크기·색을 입힌다. 글자는 건드리지 않는다.
-        void ApplyMarkdown(string text, System.Collections.Generic.List<MdRun> runs, ParaFormat2 format)
+        void ApplyMarkdown(string text, System.Collections.Generic.IEnumerable<MdRun> runs, ParaFormat2 format)
         {
             var soft = Soft();
             foreach (var run in runs)
@@ -349,6 +407,8 @@ namespace JjokPin
             else if (m.Msg == 0x10F && ((long)m.LParam & 8) != 0) composition.Start();
             else if (m.Msg == 0x10E) composition.End();  // WM_IME_ENDCOMPOSITION
             base.WndProc(ref m);
+            // 키, 한글 조합, 마우스 단추, 초점, 선택(EM_SETSEL, EM_EXSETSEL) 뒤에는 고른 곳이 달라졌을 수 있다
+            if (m.Msg >= 0x100 && m.Msg <= 0x10F || m.Msg >= 0x201 && m.Msg <= 0x206 || m.Msg == 7 || m.Msg == 0xB1 || m.Msg == 0x437) NoteCaret();
         }
     }
 }

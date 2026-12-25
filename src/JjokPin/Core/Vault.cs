@@ -544,6 +544,12 @@ namespace JjokPin.Core
                     var note = dir == store.NotesDir ? notes.FirstOrDefault(n => n.Id == id && n.Encrypted && !n.Sealed) : null;
                     if (note != null) { note.Envelope = envelope; note.Key = key; }
                 }
+            // 디스크가 꽉 차 아직 파일이 없는 새 메모. 그대로 두면 나중에 옛 암호로 저장된다
+            foreach (var note in notes.Where(n => n.Encrypted && !n.Sealed && !File.Exists(store.PathOf(n))))
+            {
+                note.Key = LockFile.Random(32);
+                note.Envelope = LockFile.Wrap(LockFile.NoteKind, to, note.Key);
+            }
             return skipped;
         }
     }
