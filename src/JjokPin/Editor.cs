@@ -155,7 +155,7 @@ namespace JjokPin
             NoteCaret();
             Touched(); // 고친 뒤의 커서
             base.OnTextChanged(e);
-            if (TextLength == 0) { if (titleFont != null && !composition.Active) Try(() => SelectionFont = titleFont); lines = 0; styledText = null; /* 지운 비밀 글을 들고 있지 않는다 */ return; }
+            if (TextLength == 0) { if (titleFont != null && !composition.Active) Try(() => Quietly(() => SelectionFont = titleFont)); lines = 0; styledText = null; /* 지운 비밀 글을 들고 있지 않는다 */ return; }
             // 줄 수가 바뀔 때만 다시 꾸민다(한글 조합 중에 선택을 건드리면 입력이 끊긴다)
             if (IsHandleCreated && Text.Count(c => c == '\n') != lines) BeginInvoke((Action)Restyle);
             else if (IsHandleCreated) { settle.Stop(); settle.Start(); }

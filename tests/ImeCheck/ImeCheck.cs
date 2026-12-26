@@ -128,6 +128,12 @@ static class ImeCheck
         go("select all, Enter", Old, "\n", everything, b => Char(b, '\r'));
         go("select all, Backspace, type", Old, "a", everything, b => { Char(b, '\b'); Pump(320); Char(b, 'a'); });
         go("select all twice", Old, "b", everything, b => { Char(b, 'a'); Pump(320); everything(b); Char(b, 'b'); });
+        // 글이 여러 번 비었다가 채워져도 원문까지 되돌아간다
+        go("emptied again and again", Old, "c", everything, b =>
+        {
+            foreach (var c in "ab") { Char(b, c); Pump(320); everything(b); Char(b, '\b'); Pump(320); }
+            Char(b, 'c');
+        });
         go("select lines, type", Old, "alpZ" + Old.Substring(18), lines, b => Char(b, 'Z'));
         go("select lines, Enter", Old, "alp\n" + Old.Substring(18), lines, b => Char(b, '\r'));
         go("empty note, select all, type", "", "a", everything, b => Char(b, 'a'));
