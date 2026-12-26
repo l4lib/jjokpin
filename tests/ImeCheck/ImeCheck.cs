@@ -78,6 +78,101 @@ static class ImeCheck
         Check("changed lines only: looks like styling everything", bad == 0, bad + "/" + 150 * Rounds);
     }
 
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    static void Char(Control box, char c)
+    {
+        if (c != '\r') { SendMessage(box.Handle, 0x102, (IntPtr)c, IntPtr.Zero); return; } // WM_CHAR
+        PostMessage(box.Handle, 0x100, (IntPtr)13, (IntPtr)0x1C0001); // Enter 는 키로 눌러야 줄이 바뀐다
+        Application.DoEvents();
+    }
+    static void Redo(Control box) => SendMessage(box.Handle, 0x454, IntPtr.Zero, IntPtr.Zero); // EM_REDO
+    static string Flat(string text) => text.Replace("\n", "|");
+
+    /// <summary>전체 선택이나 여러 줄 선택 뒤에 덮어 쓰기. Ctrl+A 처럼 글 끝의 문단 표시까지 고른다(SelectAll 과 다르다).</summary>
+    static void Replace(Func<NoteEditor> fresh, Action<NoteEditor> all)
+    {
+        const string Old = "alpha one\nbravo **two**\ncharlie three";
+        Action<NoteEditor> everything = b => SendMessage(b.Handle, 0xB1, IntPtr.Zero, (IntPtr)(-1)); // EM_SETSEL 0, -1
+        Action<NoteEditor> lines = b => b.Select(3, 15);
+        Action<string, string, string, Action<NoteEditor>, Action<NoteEditor>> go = (name, old, expected, select, type) =>
+        {
+            var box = fresh();
+            var thrown = "";
+            System.Threading.ThreadExceptionEventHandler onThrow = (o, e) => thrown += e.Exception.Message;
+            Application.ThreadException += onThrow;
+            try
+            {
+                box.Text = old;
+                Pump(320);
+                box.ClearUndo();
+                select(box);
+                type(box);
+                Pump(320);
+                var text = box.Text;
+                Check(name, text == expected && thrown == "" && box.StyleErrors == 0, Flat(text) + " " + thrown);
+                var look = box.Rtf;
+                all(box);
+                Check(name + ": looks right", look == box.Rtf);
+                for (var i = 0; i < 9 && box.Text != old; i++) { Undo(box); Pump(20); }
+                Pump(320);
+                Check(name + ": undo", box.Text == old && thrown == "" && box.StyleErrors == 0, Flat(box.Text) + " " + thrown);
+                for (var i = 0; i < 9 && box.Text != expected; i++) { Redo(box); Pump(20); }
+                Pump(320);
+                Check(name + ": redo", box.Text == expected && thrown == "" && box.StyleErrors == 0, Flat(box.Text) + " " + thrown);
+            }
+            finally { Application.ThreadException -= onThrow; }
+        };
+        go("select all, type", Old, "Q\nabc", everything, b => { Char(b, 'Q'); Pump(320); Char(b, '\r'); Pump(320); foreach (var c in "abc") Char(b, c); });
+        go("select all, type fast", Old, "Q\nabc", everything, b => { foreach (var c in "Q\rabc") Char(b, c); });
+        go("select all, paste", Old, "# 새 글\n- [ ] **굵게**", everything, b => b.SelectedText = "# 새 글\n- [ ] **굵게**");
+        go("select all, Enter", Old, "\n", everything, b => Char(b, '\r'));
+        go("select all, Backspace, type", Old, "a", everything, b => { Char(b, '\b'); Pump(320); Char(b, 'a'); });
+        go("select all twice", Old, "b", everything, b => { Char(b, 'a'); Pump(320); everything(b); Char(b, 'b'); });
+        go("select lines, type", Old, "alpZ" + Old.Substring(18), lines, b => Char(b, 'Z'));
+        go("select lines, Enter", Old, "alp\n" + Old.Substring(18), lines, b => Char(b, '\r'));
+        go("empty note, select all, type", "", "a", everything, b => Char(b, 'a'));
+
+        // 진짜 조합으로 덮어 쓴다
+        foreach (var select in new[] { everything, lines })
+        {
+            var box = fresh();
+            box.Text = Old;
+            Pump(320);
+            select(box);
+            Type(box, "하");
+            Pump(320);
+            if (Typing(box) != "하") { Console.WriteLine("SKIP composing over a selection"); continue; }
+            Type(box, "한");
+            Pump(320);
+            Ime(box, c => ImmNotifyIME(c, 0x15, 1, 0));
+            Pump(320);
+            var expected = select == everything ? "한" : "alp한" + Old.Substring(18);
+            Check("compose over a selection", box.Text == expected && box.StyleErrors == 0, Flat(box.Text));
+        }
+    }
+
+    /// <summary>꾸밈이 실패해도(버린 글꼴) 치던 글과 되돌리기는 살아 있다.</summary>
+    static void Broken(NoteEditor box)
+    {
+        var thrown = "";
+        System.Threading.ThreadExceptionEventHandler onThrow = (o, e) => thrown += e.Exception.Message;
+        Application.ThreadException += onThrow;
+        var bad = new Font("Tahoma", 12);
+        var badTitle = new Font("Tahoma", 16);
+        box.SetFonts(bad, badTitle, 24);
+        box.Text = "하나\n둘";
+        Pump(320);
+        box.ClearUndo();
+        box.Select(box.TextLength, 0);
+        bad.Dispose();
+        badTitle.Dispose();
+        foreach (var c in "ab\rcd") { Char(box, c); Pump(320); }
+        Check("styling fails: typing goes on", box.StyleErrors > 0 && box.Text == "하나\n둘ab\ncd" && box.SelectionStart == box.TextLength && box.SelectionLength == 0 && thrown == "", box.StyleErrors + " errors, " + Flat(box.Text) + " " + thrown);
+        for (var i = 0; i < 9 && box.Text != "하나\n둘"; i++) { Undo(box); Pump(20); }
+        Check("styling fails: undo works", box.Text == "하나\n둘" && thrown == "", Flat(box.Text) + " " + thrown);
+        Application.ThreadException -= onThrow;
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -194,6 +289,10 @@ static class ImeCheck
 
             fresh();
             Partial(box, () => box.SetFonts(body, title, 24));
+
+            Replace(() => { fresh(); return box; }, b => b.SetFonts(body, title, 24));
+            fresh();
+            Broken(box);
 
             // 긴 메모에서 글자 하나를 치면 그 줄만 꾸민다
             fresh();

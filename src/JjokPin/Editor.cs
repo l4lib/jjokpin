@@ -24,6 +24,8 @@ namespace JjokPin
         // 그 뒤로 손대지 않은 글자 수(앞에서부터, 뒤에서부터)와, 지금 고른 곳의 앞뒤 글자 수
         int head = int.MaxValue, tail = int.MaxValue, caretHead, caretTail;
         int quiet;
+        /// <summary>꾸미다 실패한 횟수(시험에서 본다).</summary>
+        public int StyleErrors { get; private set; }
         /// <summary>참이면 복사한 글을 클립보드 기록에서 빼고 30초 뒤 지운다.</summary>
         public bool Secret;
         readonly Timer settle = new Timer { Interval = 250 };
@@ -153,7 +155,7 @@ namespace JjokPin
             NoteCaret();
             Touched(); // 고친 뒤의 커서
             base.OnTextChanged(e);
-            if (TextLength == 0) { if (titleFont != null && !composition.Active) SelectionFont = titleFont; lines = 0; styledText = null; /* 지운 비밀 글을 들고 있지 않는다 */ return; }
+            if (TextLength == 0) { if (titleFont != null && !composition.Active) Try(() => SelectionFont = titleFont); lines = 0; styledText = null; /* 지운 비밀 글을 들고 있지 않는다 */ return; }
             // 줄 수가 바뀔 때만 다시 꾸민다(한글 조합 중에 선택을 건드리면 입력이 끊긴다)
             if (IsHandleCreated && Text.Count(c => c == '\n') != lines) BeginInvoke((Action)Restyle);
             else if (IsHandleCreated) { settle.Stop(); settle.Start(); }
@@ -217,11 +219,24 @@ namespace JjokPin
 
         void RestyleAll() { styledText = null; Restyle(); }
 
+        // 꾸밈은 덤이다. 실패해도 오류 창으로 입력을 끊지 않고, 글과 되돌리기는 그대로 둔다
+        bool Try(Action look)
+        {
+            try { look(); return true; }
+            catch (Exception) { StyleErrors++; styledText = null; return false; }
+        }
+
         /// <summary>지난번에 꾸민 뒤로 바뀐 줄만 다시 꾸민다.</summary>
         void Restyle()
         {
             if (bodyFont == null || !IsHandleCreated || IsDisposed) return;
             if (composition.Active) { settle.Start(); return; } // 조합이 끝난 뒤에 꾸민다
+            var partial = styledText != null;
+            if (!Try(RestyleNow) && partial) Try(RestyleNow); // 바뀐 줄만 꾸미다 실패했으면 전부 꾸며 본다
+        }
+
+        void RestyleNow()
+        {
             var text = Text;
             var runs = Markdown.Parse(text);
             int from = 0, to = text.Length;
@@ -260,15 +275,15 @@ namespace JjokPin
                     SendMessage(Handle, 0x447, IntPtr.Zero, ref format);
                 }
                 ApplyMarkdown(text, runs.Where(r => r.Start >= from && r.Start < to), format);
-                Select(start, length);
-                if (text.Length == 0) SelectionFont = titleFont;
             }
             finally
             {
+                Select(start, length); // 꾸미다 실패해도 되돌린다. 꾸미던 줄이 골라진 채면 다음 글자가 그 줄을 덮는다
                 SendMessage(Handle, 0x4DE, IntPtr.Zero, ref scroll); // EM_SETSCROLLPOS
                 SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
                 Invalidate();
             }
+            if (text.Length == 0) SelectionFont = titleFont;
         }
 
         // 초점을 잃으면 입력기가 조합을 끝낸다. 바로 건드리지 않고, 마무리한 글자가 들어온 뒤에 확인한다
