@@ -44,7 +44,7 @@ static class ImeCheck
     static void Partial(NoteEditor box, Action all)
     {
         var pieces = new[] { "a", " ", "\n", "**", "`c`", "```\n", "# ", "- [ ] ", "- [x] 끝", "> ", "가나", "**굵게**\n", "" };
-        var bad = 0;
+        int bad = 0, dropped = 0;
         for (var seed = First; seed < First + 6 * Rounds; seed++)
         {
             var random = new Random(seed);
@@ -57,6 +57,9 @@ static class ImeCheck
                     var at = random.Next(box.TextLength + 1);
                     box.Select(at, random.Next(Math.Min(5, box.TextLength - at) + 1));
                     var how = random.Next(8);
+                    var changed = false;
+                    EventHandler onChange = (o, e) => changed = true;
+                    box.TextChanged += onChange;
                     if (how == 0) Undo(box);
                     else if (how == 1) SendMessage(box.Handle, 0x102, (IntPtr)"a*`- "[random.Next(5)], IntPtr.Zero); // WM_CHAR
                     else if (how == 2 && box.SelectionStart > 0) SendMessage(box.Handle, 0x102, (IntPtr)8, IntPtr.Zero); // Backspace
@@ -66,6 +69,9 @@ static class ImeCheck
                         box.SelectedText = box.SelectedText;
                         box.ClearUndo(); // 같은 글로 덮은 것을 되돌리면 글이 그대로라 어디인지 알 수 없다. 그 줄은 다음에 고칠 때 꾸민다
                     }
+                    box.TextChanged -= onChange;
+                    // 글은 그대로고 고르기만 했으면 놓을 때까지 꾸밈을 미룬다. 여기서는 놓는다
+                    if (!changed && box.SelectionLength > 0) { box.Select(box.SelectionStart, 0); dropped++; }
                 }
                 Pump(300);
                 var part = box.Rtf;
@@ -75,7 +81,7 @@ static class ImeCheck
                 if (bad++ == 0) Console.WriteLine("seed " + seed + " step " + i + "\n" + text.Replace("\n", "|") + "\n" + part + "\n---\n" + box.Rtf);
             }
         }
-        Check("changed lines only: looks like styling everything", bad == 0, bad + "/" + 150 * Rounds);
+        Check("changed lines only: looks like styling everything", bad == 0, bad + "/" + 150 * Rounds + ", only selected " + dropped);
     }
 
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -295,6 +301,31 @@ static class ImeCheck
 
             fresh();
             Partial(box, () => box.SetFonts(body, title, 24));
+
+            // 치자마자 고르면 고른 것을 놓을 때까지 꾸미지 않는다
+            fresh();
+            box.SelectedText = " **굵게**";
+            box.Select(0, 2);
+            Pump(700);
+            Check("selecting: left alone", !Bold(box, 8) && box.SelectionLength == 2);
+            box.Select(box.TextLength, 0);
+            Pump(700);
+            Check("selection dropped: styled", Bold(box, 8));
+
+            // 되돌리기로 살아난 글은 골라진 채여도 꾸며진다
+            foreach (var before in new[] { "제목\n본문 **굵게**", "본문 # **굵게**" })
+            {
+                fresh();
+                box.Text = before;
+                Pump(400);
+                box.ClearUndo();
+                SendMessage(box.Handle, 0xB1, IntPtr.Zero, (IntPtr)(-1));
+                Char(box, 'a');
+                Pump(400);
+                Undo(box);
+                Pump(700);
+                Check("undone: styled", box.Text == before && Bold(box, before.IndexOf("굵게")), Flat(box.Text) + " selected " + box.SelectionLength);
+            }
 
             Replace(() => { fresh(); return box; }, b => b.SetFonts(body, title, 24));
             fresh();

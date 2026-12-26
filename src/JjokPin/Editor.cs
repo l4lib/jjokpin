@@ -22,7 +22,7 @@ namespace JjokPin
         string styledText;
         System.Collections.Generic.List<MdRun> styledRuns;
         // 그 뒤로 손대지 않은 글자 수(앞에서부터, 뒤에서부터)와, 지금 고른 곳의 앞뒤 글자 수
-        int head = int.MaxValue, tail = int.MaxValue, caretHead, caretTail;
+        int head = int.MaxValue, tail = int.MaxValue, caretHead, caretTail, editHead, editTail;
         int quiet;
         /// <summary>꾸미다 실패한 횟수(시험에서 본다).</summary>
         public int StyleErrors { get; private set; }
@@ -108,11 +108,12 @@ namespace JjokPin
             DetectUrls = false;
             AccessibleName = "메모 내용";
             ShortcutsEnabled = true;
-            // 입력이 잠시 멈추면 마크다운 꾸밈을 다시 입힌다(한글을 조합하는 중이나 마우스로 고르는 중에는 미룬다)
+            // 입력이 잠시 멈추면 마크다운 꾸밈을 다시 입힌다(한글을 조합하는 중이나 고르는 중에는 미룬다).
+            // 꾸민 뒤에 고른 범위는 되돌려도 고른 방향은 못 되돌려서, 이어 누른 Shift+화살표가 반대쪽 끝을 움직인다
             settle.Tick += (o, e) =>
             {
                 settle.Stop();
-                if (composition.Active || MouseButtons != MouseButtons.None) settle.Start();
+                if (composition.Active || MouseButtons != MouseButtons.None || Picking()) settle.Start();
                 else Restyle();
             };
         }
@@ -154,6 +155,8 @@ namespace JjokPin
             Touched(); // 고치기 전에 고른 곳
             NoteCaret();
             Touched(); // 고친 뒤의 커서
+            editHead = caretHead;
+            editTail = caretTail;
             base.OnTextChanged(e);
             if (TextLength == 0) { if (titleFont != null && !composition.Active) Try(() => Quietly(() => SelectionFont = titleFont)); lines = 0; styledText = null; /* 지운 비밀 글을 들고 있지 않는다 */ return; }
             // 줄 수가 바뀔 때만 다시 꾸민다(한글 조합 중에 선택을 건드리면 입력이 끊긴다)
@@ -162,6 +165,14 @@ namespace JjokPin
         }
 
         void Touched() { head = Math.Min(head, caretHead); tail = Math.Min(tail, caretTail); }
+
+        // 고친 뒤에 새로 고른 곳이 있는지. 되돌리기가 골라 놓은 글은 세지 않는다
+        bool Picking()
+        {
+            if (IsDisposed || !IsHandleCreated || SelectionLength == 0) return false;
+            NoteCaret();
+            return caretHead != editHead || caretTail != editTail;
+        }
 
         void NoteCaret()
         {
