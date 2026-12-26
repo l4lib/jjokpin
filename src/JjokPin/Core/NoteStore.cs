@@ -351,7 +351,8 @@ namespace JjokPin.Core
 
         public Settings LoadSettings()
         {
-            var settings = ReadJson<Settings>(SettingsPath) ?? new Settings();
+            var settings = ReadJson<Settings>(SettingsPath)
+                ?? new Settings { HideFromCapture = File.Exists(SettingsPath) }; // 읽지 못했으면 켜 두었는지 알 수 없으니 가리는 쪽으로
             settings.Normalize();
             return settings;
         }
@@ -406,6 +407,7 @@ namespace JjokPin.Core
 
         internal static bool BadJson(Exception e) =>
             e is System.Runtime.Serialization.SerializationException || e is FormatException || e is System.Xml.XmlException || e is InvalidCastException || e is OverflowException
+            || e is IndexOutOfRangeException // 엉뚱한 자리의 ]
             || e is TargetInvocationException && e.InnerException != null && BadJson(e.InnerException); // .NET 대체품(wine-mono)은 감싸서 낸다
 
         // 깨진 JSON 은 기본값을 쓴다(글 파일은 그대로 남는다)

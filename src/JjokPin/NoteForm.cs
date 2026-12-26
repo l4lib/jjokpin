@@ -65,7 +65,14 @@ namespace JjokPin
             header.Paint += (s, e) =>
             {
                 var left = Px(16);
-                if (header.Tag is Color dot) // 어두운 테마: 바탕이 같으므로 작은 점으로 메모 색을 알린다
+                // 좁은 메모에서는 "쪽핀 ·…" 처럼 잘리지 않게 짧은 말로 바꾼다
+                var percent = Math.Round(Note.Meta.Opacity * 100) + "%";
+                var captions = Note.ReadOnly ? new[] { "글자 형식을 몰라 고칠 수 없음", "읽기 전용" }
+                    : Note.Unwritable ? new[] { "읽기 전용 파일이라 저장 안 됨", "저장 안 됨" } : new[] { "쪽핀 · " + percent, percent };
+                Func<string, int> wide = text => TextRenderer.MeasureText(e.Graphics, text, headerFont, Size.Empty, TextFormatFlags.NoPadding).Width;
+                // 점 때문에 짧은 알림도 못 들어가면 알림이 먼저다
+                var crowded = (Note.ReadOnly || Note.Unwritable) && wide(captions[1]) > pin.Left - left - Px(15);
+                if (header.Tag is Color dot && !crowded) // 어두운 테마: 바탕이 같으므로 작은 점으로 메모 색을 알린다
                 {
                     e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                     var circle = new Rectangle(left, (header.Height - Px(9)) / 2, Px(9), Px(9));
@@ -75,12 +82,9 @@ namespace JjokPin
                 }
                 const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
                 var room = new Rectangle(left, 0, Math.Max(0, pin.Left - left), header.Height - 1);
-                // 좁은 메모에서는 "쪽핀 ·…" 처럼 잘리지 않게 짧은 말로 바꾼다
-                var percent = Math.Round(Note.Meta.Opacity * 100) + "%";
-                foreach (var caption in Note.ReadOnly ? new[] { "글자 형식을 몰라 고칠 수 없음", "읽기 전용" }
-                    : Note.Unwritable ? new[] { "읽기 전용 파일이라 저장 안 됨", "저장 안 됨" } : new[] { "쪽핀 · " + percent, percent })
+                foreach (var caption in captions)
                 {
-                    if (TextRenderer.MeasureText(e.Graphics, caption, headerFont, Size.Empty, TextFormatFlags.NoPadding).Width > room.Width) continue;
+                    if (wide(caption) > room.Width) continue;
                     TextRenderer.DrawText(e.Graphics, caption, headerFont, room, pin.Soft, flags);
                     break;
                 }

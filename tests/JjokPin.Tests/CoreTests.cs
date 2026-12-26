@@ -506,6 +506,34 @@ public sealed class NoteStoreTests : IDisposable
     }
 
     [Fact]
+    public void UnreadableSettings_hideFromCapture()
+    {
+        Store().EnsureWritable();
+        var path = Path.Combine(root, "settings.json");
+        Assert.False(Store().LoadSettings().HideFromCapture); // 처음 켤 때
+        foreach (var text in new[] { "", "null", "{\"HideFromCapture\":tr", "{\"AutoLockMinutes\":5,],\"FontSize\":10}" })
+        {
+            File.WriteAllText(path, text);
+            Assert.True(Store().LoadSettings().HideFromCapture, text);
+        }
+        File.WriteAllText(path, "{\"HideFromCapture\":false}");
+        Assert.False(Store().LoadSettings().HideFromCapture);
+    }
+
+    [Fact]
+    public void StrayBracketInJson_opensWithTheDefaultLook()
+    {
+        const string stray = "{\"Width\":12,],\"X\":4}";
+        Put("a.md", NoteStore.Utf8.GetBytes("글"));
+        File.WriteAllText(NotePath("a.json"), stray);
+        var store = Store();
+        var note = store.LoadAll().Single();
+        Assert.Equal("글", note.Text);
+        store.Save(note);
+        Assert.Equal(stray, File.ReadAllText(NotePath("a.json.broken1")));
+    }
+
+    [Fact]
     public void WrappedJsonErrors_areBrokenJson()
     {
         Assert.True(NoteStore.BadJson(new System.Reflection.TargetInvocationException(new System.Xml.XmlException())));
