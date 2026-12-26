@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -59,6 +60,7 @@ namespace JjokPin.Core
                     note.Text = note.SavedText = NormalizeNewlines(text ?? Utf8.GetString(data).Replace('\0', '\uFFFD'));
                 }
                 note.Modified = File.GetLastWriteTime(path);
+                note.Unwritable = Protected(path);
                 note.Meta = ReadJson<NoteMeta>(Path.Combine(NotesDir, id + ".json")) ?? new NoteMeta();
                 list.Add(note);
             }
@@ -260,10 +262,15 @@ namespace JjokPin.Core
                 if (now != note.SavedText || !File.Exists(path))
                 {
                     if (now.Length == 0 && !File.Exists(path)) blank = path;
-                    if (note.Encrypted) WriteLocked(path, note.Envelope, note.Key, now);
-                    else WriteAtomic(path, Utf8.GetBytes(now));
+                    try
+                    {
+                        if (note.Encrypted) WriteLocked(path, note.Envelope, note.Key, now);
+                        else WriteAtomic(path, Utf8.GetBytes(now));
+                    }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { note.Unwritable = e is UnauthorizedAccessException || Protected(path); throw; }
                     note.SavedText = now;
                 }
+                note.Unwritable = Protected(path);
             }
             var look = Path.Combine(NotesDir, note.Id + ".json");
             try { WriteAtomic(look, ToJson(note.Meta)); }
@@ -274,6 +281,13 @@ namespace JjokPin.Core
                 catch (Exception again) when (again is IOException || again is UnauthorizedAccessException) { }
                 throw;
             }
+        }
+
+        // 파일이 읽기 전용으로 표시되어 있는지
+        static bool Protected(string path)
+        {
+            try { return (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
         }
 
         /// <summary>암호화해 임시 파일에 쓰고, 그 파일을 다시 읽어 같은 글이 나올 때만 바꿔 넣는다.</summary>
@@ -354,6 +368,7 @@ namespace JjokPin.Core
         {
             var tmp = path + ".tmp";
             KeepLeftover(tmp, data);
+            KeepBroken(path);
             BeforeDisk?.Invoke("write " + Path.GetFileName(tmp));
             writing.Add(tmp); // 이번에 켠 뒤 쓰다 실패한 것은 글이 메모리에 있으므로 덮어도 된다
             using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write))
@@ -377,17 +392,38 @@ namespace JjokPin.Core
             }
         }
 
+        // 읽지 못한 .json. 처음 새로 쓸 때 원본을 덮지 않고 이름을 바꿔 남긴다
+        readonly HashSet<string> broken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void KeepBroken(string path)
+        {
+            if (!broken.Contains(path)) return;
+            var n = 1;
+            while (File.Exists(path + ".broken" + n)) n++;
+            if (File.Exists(path)) Move(path, path + ".broken" + n);
+            broken.Remove(path);
+        }
+
+        internal static bool BadJson(Exception e) =>
+            e is System.Runtime.Serialization.SerializationException || e is FormatException || e is System.Xml.XmlException || e is InvalidCastException || e is OverflowException
+            || e is TargetInvocationException && e.InnerException != null && BadJson(e.InnerException); // .NET 대체품(wine-mono)은 감싸서 낸다
+
         // 깨진 JSON 은 기본값을 쓴다(글 파일은 그대로 남는다)
-        static T ReadJson<T>(string path) where T : class
+        T ReadJson<T>(string path) where T : class
         {
             if (!File.Exists(path)) return null;
             try
             {
                 using (var f = File.OpenRead(path))
-                    return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(f);
+                {
+                    var value = (T)new DataContractJsonSerializer(typeof(T)).ReadObject(f);
+                    broken.Remove(path);
+                    return value;
+                }
             }
-            catch (Exception e) when (e is System.Runtime.Serialization.SerializationException || e is FormatException || e is System.Xml.XmlException || e is InvalidCastException || e is OverflowException)
+            catch (Exception e) when (BadJson(e))
             {
+                broken.Add(path);
                 return null;
             }
         }

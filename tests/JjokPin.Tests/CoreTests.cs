@@ -453,6 +453,95 @@ public sealed class NoteStoreTests : IDisposable
     }
 
     [Fact]
+    public void BrokenJson_isKeptAsideWhenTheLookIsWrittenAgain()
+    {
+        const string cut = "{\"Color\":1,\"X\":", again = "{\"Color\":2,\"X\":";
+        var json = NotePath("a.json");
+        Put("a.md", NoteStore.Utf8.GetBytes("글"));
+        foreach (var text in new[] { cut, again })
+        {
+            File.WriteAllText(json, text);
+            var store = Store();
+            var note = store.LoadAll().Single();
+            Assert.Equal("글", note.Text);
+            Assert.Equal(text, File.ReadAllText(json)); // 켜기만 해서는 파일을 바꾸지 않는다
+            store.Save(note);
+            store.Save(note);
+        }
+        Assert.Equal(cut, File.ReadAllText(json + ".broken1"));
+        Assert.Equal(again, File.ReadAllText(json + ".broken2"));
+        Assert.Equal(new[] { "a.json", "a.json.broken1", "a.json.broken2", "a.md" }, Directory.GetFiles(Path.Combine(root, "notes")).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal));
+        Assert.Equal("글", Store().LoadAll().Single().Text);
+    }
+
+    [Fact]
+    public void BrokenJson_isNeverOverwrittenWhenItCannotBeKeptAside()
+    {
+        Put("a.md", NoteStore.Utf8.GetBytes("글"));
+        File.WriteAllText(NotePath("a.json"), "{ broken");
+        var store = Store();
+        var note = store.LoadAll().Single();
+        note.Text = "고친 글";
+        store.BeforeDisk = what => { if (what == "move a.json") throw new IOException("다른 프로그램이 쓰는 중"); };
+        Assert.Throws<IOException>(() => store.Save(note));
+        Assert.Equal("{ broken", File.ReadAllText(NotePath("a.json")));
+        Assert.Equal("고친 글", File.ReadAllText(NotePath("a.md")));
+        store.BeforeDisk = null;
+        store.Save(note);
+        Assert.Equal("{ broken", File.ReadAllText(NotePath("a.json.broken1")));
+    }
+
+    [Fact]
+    public void BrokenSettings_openWithDefaultsAndAreKeptAside()
+    {
+        Store().EnsureWritable();
+        var path = Path.Combine(root, "settings.json");
+        File.WriteAllText(path, "{\"Theme\":\"da");
+        var store = Store();
+        var settings = store.LoadSettings();
+        Assert.Equal(Settings.LightTheme, settings.Theme);
+        store.SaveSettings(settings);
+        Assert.Equal("{\"Theme\":\"da", File.ReadAllText(path + ".broken1"));
+        Assert.Equal(Settings.LightTheme, Store().LoadSettings().Theme);
+    }
+
+    [Fact]
+    public void WrappedJsonErrors_areBrokenJson()
+    {
+        Assert.True(NoteStore.BadJson(new System.Reflection.TargetInvocationException(new System.Xml.XmlException())));
+        Assert.False(NoteStore.BadJson(new System.Reflection.TargetInvocationException(new OutOfMemoryException())));
+        Assert.False(NoteStore.BadJson(new System.Reflection.TargetInvocationException(null)));
+    }
+
+    [Fact]
+    public void Unwritable_showsWhileTheTextCannotBeSaved()
+    {
+        Put("a.md", NoteStore.Utf8.GetBytes("글"));
+        Put("b.md", NoteStore.Utf8.GetBytes("글"));
+        File.SetAttributes(NotePath("a.md"), FileAttributes.ReadOnly);
+        var store = Store();
+        Assert.Equal(new[] { true, false }, store.LoadAll().Select(n => n.Unwritable));
+
+        var note = store.LoadAll().Last();
+        note.Text = "고친 글";
+        store.BeforeDisk = what => { if (what == "replace b.md") throw new UnauthorizedAccessException(); };
+        Assert.Throws<UnauthorizedAccessException>(() => store.Save(note));
+        Assert.True(note.Unwritable);
+        store.BeforeDisk = what => { if (what == "replace b.md") throw new IOException("꽉 참"); };
+        Assert.Throws<IOException>(() => store.Save(note));
+        Assert.False(note.Unwritable); // 읽기 전용이 아니라 다른 까닭이다
+        store.BeforeDisk = null;
+        store.Save(note);
+        Assert.False(note.Unwritable);
+
+        // 읽기 전용을 풀면 다음 저장 때 사라진다
+        var a = store.LoadAll().First();
+        File.SetAttributes(NotePath("a.md"), FileAttributes.Normal);
+        store.Save(a);
+        Assert.False(a.Unwritable);
+    }
+
+    [Fact]
     public void TextEditedInOtherEditor_getsWindowsNewlines()
     {
         var a = Store().Create(Now);

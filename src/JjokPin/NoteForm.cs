@@ -24,7 +24,8 @@ namespace JjokPin
         readonly float scale;
         readonly Size opened; // 처음 띄운 크기
         readonly Font headerFont = new Font("Malgun Gothic", 9f);
-        readonly ContextMenuStrip menu = new ContextMenuStrip();
+        readonly ContextMenuStrip menu = new ContextMenuStrip(), edit = new ContextMenuStrip();
+        readonly ToolTip tips = new ToolTip();
         readonly Timer saveTimer = new Timer { Interval = 1000 };
         bool ready, discarded, dirty, swapping;
         Font font;
@@ -49,7 +50,6 @@ namespace JjokPin
             box = new NoteEditor { Dock = DockStyle.Fill, Text = note.Text.Replace("\r\n", "\n"), ReadOnly = note.ReadOnly };
             header = new PassThroughPanel { Dock = DockStyle.Top, Height = Px(40) };
             body = new PassThroughPanel { Dock = DockStyle.Fill, Padding = new Padding(Px(21), Px(16), Px(10), Px(8)) };
-            var tips = new ToolTip();
             GlyphButton AddButton(Glyph glyph, string tip, Action click)
             {
                 var b = new GlyphButton(glyph, tip) { Size = new Size(Px(30), Px(28)) };
@@ -77,7 +77,8 @@ namespace JjokPin
                 var room = new Rectangle(left, 0, Math.Max(0, pin.Left - left), header.Height - 1);
                 // 좁은 메모에서는 "쪽핀 ·…" 처럼 잘리지 않게 짧은 말로 바꾼다
                 var percent = Math.Round(Note.Meta.Opacity * 100) + "%";
-                foreach (var caption in Note.ReadOnly ? new[] { "글자 형식을 몰라 고칠 수 없음", "읽기 전용" } : new[] { "쪽핀 · " + percent, percent })
+                foreach (var caption in Note.ReadOnly ? new[] { "글자 형식을 몰라 고칠 수 없음", "읽기 전용" }
+                    : Note.Unwritable ? new[] { "읽기 전용 파일이라 저장 안 됨", "저장 안 됨" } : new[] { "쪽핀 · " + percent, percent })
                 {
                     if (TextRenderer.MeasureText(e.Graphics, caption, headerFont, Size.Empty, TextFormatFlags.NoPadding).Width > room.Width) continue;
                     TextRenderer.DrawText(e.Graphics, caption, headerFont, room, pin.Soft, flags);
@@ -236,7 +237,9 @@ namespace JjokPin
             if (discarded) return true;
             saveTimer.Stop();
             saveTimer.Interval = 1000;
+            var unwritable = Note.Unwritable;
             dirty = !app.Save(Note);
+            if (Note.Unwritable != unwritable) header.Invalidate(); // 위쪽 바의 "저장 안 됨"
             if (dirty)
             {
                 // 잠긴 파일·빠진 USB 처럼 잠깐의 문제일 수 있으니 5초 뒤 다시 저장한다
@@ -435,7 +438,6 @@ namespace JjokPin
                 top.AccessibleName = Note.Meta.TopMost ? "항상 위에 고정 (켜짐)" : "항상 위에 고정";
             };
 
-            var edit = new ContextMenuStrip();
             edit.Items.AddRange(new ToolStripItem[]
             {
                 Menus.Item("잘라내기", (s, e) => box.CopyText(true)), Menus.Item("복사", (s, e) => box.CopyText(false)),
@@ -502,6 +504,8 @@ namespace JjokPin
             saveTimer.Dispose();
             menu.Dispose();
             palette.Dispose();
+            edit.Dispose(); // 남겨 두면 Menus 의 목록이 이 메뉴를, 메뉴가 지운 메모의 창을 계속 붙잡는다
+            tips.Dispose();
             Close();
             Dispose();
             font?.Dispose();
