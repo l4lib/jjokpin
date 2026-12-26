@@ -257,8 +257,10 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal((341, 301), (note.Meta.Width, note.Meta.Height));
         Store().Save(note);
         note = Store().LoadAll().Single();
-        Assert.False(note.Meta.FitDpi(96)); // 다른 배율에서 열었다가 돌아와도 작아지지 않는다
-        Assert.Equal((341, 301, 96), (note.Meta.Width, note.Meta.Height, note.Meta.Dpi));
+        Assert.False(note.Meta.FitDpi(96)); // 어느 배율을 다녀와도 크기를 바꾸기 전까지는 그대로다
+        Assert.False(note.Meta.FitDpi(192));
+        Assert.Equal((341, 301, 0), (note.Meta.Width, note.Meta.Height, note.Meta.Dpi));
+        note.Meta.Dpi = 96; // 창 크기를 바꾸면 그때의 배율을 적는다
         Store().Save(note);
         note = Store().LoadAll().Single();
         Assert.True(note.Meta.FitDpi(144));
@@ -274,7 +276,7 @@ public sealed class NoteStoreTests : IDisposable
     {
         var look = new NoteMeta { Dpi = dpi };
         Assert.False(look.FitDpi(96));
-        Assert.Equal((340, 300, 96), (look.Width, look.Height, look.Dpi));
+        Assert.Equal((340, 300, 0), (look.Width, look.Height, look.Dpi));
     }
 
     [Fact]

@@ -42,14 +42,14 @@ namespace JjokPin.Core
         }
 
         /// <summary>
-        /// 지금 화면 배율에 맞게 크기를 바꾼다. 바꿨으면 true. 전의 배율을 모르면 크기는 그대로 두고, 100% 가 아니면 배율도 모르는 채로 둔다.
-        /// 다른 배율에서 만든 크기에 지금 배율을 적으면 원래 배율로 돌아갔을 때 창이 작아진다. 사용자가 크기를 바꾸면 그때 적는다.
+        /// 지금 화면 배율에 맞게 크기를 바꾼다. 바꿨으면 true. 전의 배율을 모르면 크기도 배율도 그대로 둔다.
+        /// 다른 배율에서 만든 크기에 지금 배율을 적으면 원래 배율로 돌아갔을 때 창이 작아지거나 커진다. 사용자가 크기를 바꾸면 그때 적는다.
         /// </summary>
         public bool FitDpi(int now)
         {
             var was = Dpi;
             var known = was >= 48 && was <= 960; // 손으로 고쳐 망가진 값은 모르는 것으로 본다
-            Dpi = known || now == 96 ? now : 0;
+            Dpi = known ? now : 0;
             if (!known || was == now) return false;
             Width = (int)System.Math.Min(short.MaxValue, System.Math.Round((double)Width * now / was));
             Height = (int)System.Math.Min(short.MaxValue, System.Math.Round((double)Height * now / was));
