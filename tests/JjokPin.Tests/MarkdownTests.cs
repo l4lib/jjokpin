@@ -38,6 +38,14 @@ public sealed class MarkdownTests
     [Fact]
     public void Changed_sameTextTypedAgain_isStillCovered() => Assert.Equal("**나**\n", Range("가\n**나**\n다", "가\n**나**\n다", 2, 2));
 
+    // 전체 선택은 글 끝의 보이지 않는 문단 표시까지 골라서 뒤에 남은 글자 수가 -1 로 온다
+    [Theory]
+    [InlineData("alpha one\nbravo two\ncharlie three", "Q")]
+    [InlineData("가\n나", "가\n나")]
+    [InlineData("가\n나", "\n")]
+    [InlineData("가", "")]
+    public void Changed_afterSelectAll_staysInsideTheText(string was, string now) => Assert.Equal(now, Range(was, now, 0, -1));
+
     // 글자마다 꾸밈을 붙여 두고 아무 데나 고친다. 새로 들어온 글자의 꾸밈은 알 수 없다(-1). 다시 꾸민 뒤에는 전부 다시 꾸민 것과 같아야 한다
     [Fact]
     public void Changed_afterRandomEdits_looksLikeStylingEverything()
@@ -58,7 +66,7 @@ public sealed class MarkdownTests
                     var cut = random.Next(System.Math.Min(6, text.Length - at) + 1);
                     var put = random.Next(4) == 0 ? text.Substring(at, cut) : random.Next(3) == 0 ? "" : pieces[random.Next(pieces.Length)];
                     head = System.Math.Min(head, at);
-                    tail = System.Math.Min(tail, text.Length - at - cut);
+                    tail = System.Math.Min(tail, text.Length - at - cut - (at + cut == text.Length ? random.Next(2) : 0)); // 끝까지 고르면 -1 일 수 있다
                     text = text.Substring(0, at) + put + text.Substring(at + cut);
                     shown = shown.Take(at).Concat(Enumerable.Repeat(-1, put.Length)).Concat(shown.Skip(at + cut)).ToArray();
                 }

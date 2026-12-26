@@ -217,7 +217,7 @@ namespace JjokPin.Core
             while (last < common - first && was[was.Length - 1 - last] == now[now.Length - 1 - last]) last++;
             var same = first == was.Length && first == now.Length;
             from = Math.Min(first, head);
-            to = Math.Max(same ? 0 : now.Length - last, now.Length - tail);
+            to = Math.Max(same ? 0 : now.Length - last, now.Length - Math.Max(0, tail)); // 전체 선택은 글 끝의 문단 표시까지 골라 tail 이 -1 이다
             same &= from > to;
 
             // 글은 그대로인데 꾸밈이 달라진 곳
