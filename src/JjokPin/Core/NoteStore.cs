@@ -294,7 +294,18 @@ namespace JjokPin.Core
         public void MoveToTrash(Note note)
         {
             if (note.HasPlainCopy) throw new IOException("이 메모는 잠그던 중에 멈춘 적이 있습니다. 잠금을 한 번 푼 뒤에 삭제해 주세요.");
-            Save(note);
+            try { Save(note); }
+            catch (IOException e) when (DiskFull(e))
+            {
+                // 옮기는 데는 새 공간이 들지 않는다. 지금 글이 파일에 다 있으면 모양만 옛것인 채로 옮긴다
+                var path = PathOf(note);
+                var exists = File.Exists(path);
+                if (exists ? !note.Sealed && note.Text != note.SavedText : note.Sealed || note.Text.Trim().Length > 0) throw;
+                // 이 메모를 쓰다 실패한 임시 파일. 두면 지운 글이 다음에 켤 때 되살아날 수 있다
+                foreach (var tmp in new[] { path + ".tmp", Path.Combine(NotesDir, note.Id + ".json.tmp") })
+                    if (writing.Contains(tmp)) Delete(tmp);
+                if (!exists) return; // 저장한 적 없는 빈 메모라 휴지통에 옮길 것이 없다
+            }
             Directory.CreateDirectory(TrashDir);
             // 휴지통에서 복사해 되살린 메모를 다시 지우면 같은 이름이 이미 있다. 먼저 있던 글을 덮지 않는다
             var taken = File.Exists(Path.Combine(TrashDir, note.Id + Plain)) || File.Exists(Path.Combine(TrashDir, note.Id + Locked));
@@ -304,7 +315,7 @@ namespace JjokPin.Core
                 var from = Path.Combine(NotesDir, note.Id + ext);
                 var to = Path.Combine(TrashDir, id + ext);
                 if (File.Exists(to)) Delete(to);
-                Move(from, to);
+                if (ext != ".json" || File.Exists(from)) Move(from, to); // 디스크가 꽉 차 모양은 저장하지 못했을 수 있다
             }
             // 이 메모의 임시 파일도 함께 옮긴다. 두면 다음에 켤 때 지운 글이 메모로 되살아난다
             foreach (var left in Leftovers(NotesDir).Where(l => string.Equals(l.Value, note.Id, StringComparison.OrdinalIgnoreCase)))

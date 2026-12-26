@@ -78,6 +78,22 @@ public sealed class LockTests : IDisposable
         Assert.Equal(Body(1), again.Text);
     }
 
+    [Fact]
+    public void BlankLockedNote_onFullDisk_canBeDeleted()
+    {
+        var store = Store();
+        store.EnsureWritable();
+        var keys = Open(store).Create(Old, LockMode.All);
+        var note = store.New(Now, keys.Current);
+        var saved = store.Create(Now, keys.Current);
+        store.BeforeDisk = what => { if (what.StartsWith("replace ")) throw new IOException("꽉 참", unchecked((int)0x80070070)); };
+        store.MoveToTrash(note);
+        Assert.Equal(new[] { saved.Id + ".json", saved.Id + ".locked" }, Directory.GetFiles(Notes).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal));
+        store.MoveToTrash(saved);
+        Assert.Empty(Directory.GetFiles(Notes));
+        Assert.True(File.Exists(Path.Combine(root, "trash", saved.Id + ".locked")));
+    }
+
     // ── 암호와 파일 모양 ──
 
     [Fact]

@@ -182,6 +182,67 @@ public sealed class NoteStoreTests : IDisposable
         Assert.True(File.Exists(NotePath(note.Id + ".md")) && File.Exists(NotePath(note.Id + ".json")));
     }
 
+    [Theory]
+    [InlineData("", ".md.tmp")]
+    [InlineData("", ".json.tmp")]
+    [InlineData(" \r\n", ".md.tmp")]
+    public void BlankNewNote_onFullDisk_canBeDeleted(string text, string full)
+    {
+        var store = Store();
+        store.EnsureWritable();
+        var note = store.New(Now);
+        store.BeforeDisk = what => { if (what.EndsWith(full)) throw Full(); };
+        note.Text = text;
+        Assert.Throws<IOException>(() => store.Save(note));
+        store.MoveToTrash(note);
+        Assert.Empty(Texts());
+        Assert.Empty(Temps());
+        Assert.Empty(Directory.GetFiles(Path.Combine(root, "trash")));
+    }
+
+    [Fact]
+    public void NewNoteWithText_onFullDisk_isNotDropped()
+    {
+        var store = Store();
+        store.EnsureWritable();
+        var note = store.New(Now);
+        note.Text = "아직 저장하지 못한 글";
+        store.BeforeDisk = what => { if (what.EndsWith(".md.tmp")) throw Full(); };
+        Assert.Throws<IOException>(() => store.MoveToTrash(note));
+        store.BeforeDisk = null;
+        store.Save(note);
+        Assert.Equal(new[] { "아직 저장하지 못한 글" }, Texts());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("저장된 글")]
+    public void SavedNote_onFullDisk_movesToTrash(string text)
+    {
+        var store = Store();
+        var note = store.Create(Now);
+        note.Text = text;
+        store.Save(note);
+        store.BeforeDisk = what => { if (what.StartsWith("write ")) throw Full(); };
+        store.MoveToTrash(note);
+        Assert.Empty(Directory.GetFiles(Path.Combine(root, "notes")));
+        Assert.Equal(text, File.ReadAllText(Path.Combine(root, "trash", note.Id + ".md")));
+        Assert.True(File.Exists(Path.Combine(root, "trash", note.Id + ".json")));
+    }
+
+    [Fact]
+    public void ChangedNote_onFullDisk_staysWhereItIs()
+    {
+        var store = Store();
+        var note = store.Create(Now);
+        note.Text = "옛 글";
+        store.Save(note);
+        note.Text = "새 글";
+        store.BeforeDisk = what => { if (what.StartsWith("write ")) throw Full(); };
+        Assert.Throws<IOException>(() => store.MoveToTrash(note));
+        Assert.Equal(new[] { "옛 글" }, Texts());
+    }
+
     // ── 화면 배율 ──
 
     [Fact]
@@ -196,9 +257,12 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal((341, 301), (note.Meta.Width, note.Meta.Height));
         Store().Save(note);
         note = Store().LoadAll().Single();
-        Assert.False(note.Meta.FitDpi(192));
+        Assert.False(note.Meta.FitDpi(96)); // 다른 배율에서 열었다가 돌아와도 작아지지 않는다
+        Assert.Equal((341, 301, 96), (note.Meta.Width, note.Meta.Height, note.Meta.Dpi));
+        Store().Save(note);
+        note = Store().LoadAll().Single();
         Assert.True(note.Meta.FitDpi(144));
-        Assert.Equal((256, 226, 144), (note.Meta.Width, note.Meta.Height, note.Meta.Dpi));
+        Assert.Equal((512, 452, 144), (note.Meta.Width, note.Meta.Height, note.Meta.Dpi));
         Assert.Equal("옛 판 메모", note.Text);
     }
 

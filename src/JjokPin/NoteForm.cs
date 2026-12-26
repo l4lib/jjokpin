@@ -22,6 +22,7 @@ namespace JjokPin
         Action showLockItems;
         Font titleFont;
         readonly float scale;
+        readonly Size opened; // 처음 띄운 크기
         readonly Font headerFont = new Font("Malgun Gothic", 9f);
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly Timer saveTimer = new Timer { Interval = 1000 };
@@ -103,6 +104,7 @@ namespace JjokPin
             PlaceButtons();
             var fit = FirstBounds(meta, (int)Math.Round(scale * 96));
             Bounds = new Rectangle(fit.X, fit.Y, fit.Width, fit.Height);
+            opened = Size;
             ApplyLook();
             ShowContent();
 
@@ -216,7 +218,9 @@ namespace JjokPin
         void RememberBounds()
         {
             if (WindowState != FormWindowState.Normal) return;
-            Note.Meta.X = Left; Note.Meta.Y = Top; Note.Meta.Width = Width; Note.Meta.Height = Height;
+            Note.Meta.X = Left; Note.Meta.Y = Top;
+            if (Note.Meta.Dpi == 0 && Size == opened) return; // 배율을 모르는 옛 메모는 크기를 바꿀 때까지 저장된 크기를 그대로 둔다
+            Note.Meta.Width = Width; Note.Meta.Height = Height; Note.Meta.Dpi = (int)Math.Round(scale * 96);
         }
 
         void Touch()
