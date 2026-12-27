@@ -57,6 +57,26 @@ static class WindowCheck
         Check("F10 menu: Esc closes", !menu.Visible);
     }
 
+    // 절반 배율에서 만든 큰 메모. 지금 배율에서는 화면보다 커서 줄여 띄운다
+    static void Big(NoteStore store, NoteForm form, int dpi)
+    {
+        Func<string> back = () => { var m = store.LoadAll().Single(n => n.Id == "big").Meta; m.FitDpi(dpi / 2); return m.Width + "x" + m.Height; };
+        var area = Screen.PrimaryScreen.WorkingArea;
+        var shown = form.Size;
+        Check("big note: fits the screen", shown.Width <= area.Width && shown.Height <= area.Height, shown.ToString());
+        form.Left += 5;
+        form.Save();
+        Check("big note: moved and saved, still big at the old scale", back() == "1000x700", back());
+        form.BringUp();
+        Pump(100);
+        form.Save();
+        Check("big note: brought up, same size", form.Size == shown && back() == "1000x700", form.Size + " " + back());
+        form.Size = new System.Drawing.Size(600, 400);
+        form.Size = shown; // 바꿨다가 처음 크기로 되돌려도 지금 크기를 적는다
+        form.Save();
+        Check("big note: resized by hand, the new size is kept", back() == shown.Width / 2 + "x" + shown.Height / 2, back());
+    }
+
     [STAThread]
     static int Main()
     {
@@ -68,12 +88,17 @@ static class WindowCheck
         File.WriteAllText(plain, "글");
         File.WriteAllText(Path.Combine(dir, "notes", "a.json"), "{\"Color\":1,\"X\":"); // 쓰다가 잘린 모양 파일
         File.SetAttributes(plain, FileAttributes.ReadOnly);
+        int dpi;
+        using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) dpi = (int)g.DpiX;
+        File.WriteAllText(Path.Combine(dir, "notes", "big.md"), "큰 메모");
+        File.WriteAllText(Path.Combine(dir, "notes", "big.json"), "{\"X\":10,\"Y\":10,\"Width\":1000,\"Height\":700,\"Dpi\":" + dpi / 2 + "}");
 
         using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset))
         using (var app = new TrayApp(store, signal))
         {
             Pump(500);
-            var form = Forms(app).Single();
+            Big(store, Forms(app).Single(f => f.Note.Id == "big"), dpi);
+            var form = Forms(app).Single(f => f.Note.Id == "a");
             Check("starts with a cut .json", form.Note.Text == "글");
             var box = Field<NoteEditor>(form, "box");
             box.AppendText(" 더");

@@ -351,7 +351,7 @@ namespace JjokPin.Core
 
         public Settings LoadSettings()
         {
-            var settings = ReadJson<Settings>(SettingsPath)
+            var settings = ReadJson<Settings>(SettingsPath, true)
                 ?? new Settings { HideFromCapture = File.Exists(SettingsPath) }; // 읽지 못했으면 켜 두었는지 알 수 없으니 가리는 쪽으로
             settings.Normalize();
             return settings;
@@ -411,11 +411,13 @@ namespace JjokPin.Core
             || e is TargetInvocationException && e.InnerException != null && BadJson(e.InnerException); // .NET 대체품(wine-mono)은 감싸서 낸다
 
         // 깨진 JSON 은 기본값을 쓴다(글 파일은 그대로 남는다)
-        T ReadJson<T>(string path) where T : class
+        /// <param name="whole">끝이 } 로 닫히지 않았으면 깨진 것으로 본다. 값 하나가 끝난 자리에서 잘린 파일은 오류 없이 읽히고, 뒤의 항목만 말없이 기본값이 된다.</param>
+        T ReadJson<T>(string path, bool whole = false) where T : class
         {
             if (!File.Exists(path)) return null;
             try
             {
+                if (whole && !File.ReadAllText(path).TrimEnd().EndsWith("}", StringComparison.Ordinal)) throw new FormatException();
                 using (var f = File.OpenRead(path))
                 {
                     var value = (T)new DataContractJsonSerializer(typeof(T)).ReadObject(f);

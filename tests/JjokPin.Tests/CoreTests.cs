@@ -521,6 +521,44 @@ public sealed class NoteStoreTests : IDisposable
     }
 
     [Fact]
+    public void SettingsCutAnywhere_hideFromCapture_andTheFileIsKept()
+    {
+        Store().EnsureWritable();
+        var path = Path.Combine(root, "settings.json");
+        Store().SaveSettings(new Settings { HideFromCapture = true });
+        var whole = File.ReadAllBytes(path);
+        for (var n = 0; n < whole.Length; n++)
+            foreach (var zeros in new[] { 0, whole.Length - n }) // 뒤가 없거나, 전원이 끊겨 0 으로 채워졌거나
+            {
+                var cut = whole.Take(n).Concat(new byte[zeros]).ToArray();
+                File.WriteAllBytes(path, cut);
+                var store = Store();
+                var settings = store.LoadSettings();
+                Assert.True(settings.HideFromCapture, n + " " + zeros);
+                store.SaveSettings(settings);
+                Assert.Equal(cut, File.ReadAllBytes(path + ".broken1"));
+                File.Delete(path + ".broken1");
+            }
+    }
+
+    [Fact]
+    public void WholeSettings_areReadAsTheyAre()
+    {
+        Store().EnsureWritable();
+        var path = Path.Combine(root, "settings.json");
+        const string old = "{\"Hotkey\":\"Ctrl+Alt+M\"}"; // 가리기 항목이 없던 판
+        foreach (var data in new[] { NoteStore.Utf8.GetBytes(old), NoteStore.Utf8.GetBytes(old + "\r\n\t ") })
+        {
+            File.WriteAllBytes(path, data);
+            var store = Store();
+            var settings = store.LoadSettings();
+            Assert.Equal(("Ctrl+Alt+M", false), (settings.Hotkey, settings.HideFromCapture));
+            store.SaveSettings(settings);
+            Assert.False(File.Exists(path + ".broken1"));
+        }
+    }
+
+    [Fact]
     public void StrayBracketInJson_opensWithTheDefaultLook()
     {
         const string stray = "{\"Width\":12,],\"X\":4}";

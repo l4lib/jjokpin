@@ -22,7 +22,7 @@ namespace JjokPin
         Action showLockItems;
         Font titleFont;
         readonly float scale;
-        readonly Size opened; // 처음 띄운 크기
+        Size opened; // 처음 띄운 크기. 사용자가 크기를 바꾸면 비운다
         readonly Font headerFont = new Font("Malgun Gothic", 9f);
         readonly ContextMenuStrip menu = new ContextMenuStrip(), edit = new ContextMenuStrip();
         readonly ToolTip tips = new ToolTip();
@@ -128,7 +128,7 @@ namespace JjokPin
             Move += (s, e) => { if (ready) { RememberBounds(); Touch(); } };
             SizeChanged += (s, e) => { if (ready) { RememberBounds(); Touch(); } };
             Deactivate += (s, e) => { if (dirty) Save(); };
-            Shown += (s, e) => ready = true;
+            Shown += (s, e) => { opened = Size; ready = true; }; // 창이 생길 때 윈도우가 크기를 조금 바꿀 수 있다
         }
 
         int Px(int value) => (int)Math.Round(value * scale);
@@ -206,7 +206,7 @@ namespace JjokPin
         {
             if (!m.FitDpi(dpi)) return FitToScreens(m);
             var fit = FitToScreens(m, Geometry.Refit);
-            m.X = fit.X; m.Y = fit.Y; m.Width = fit.Width; m.Height = fit.Height;
+            m.X = fit.X; m.Y = fit.Y; // 화면에 맞춰 줄인 크기는 적지 않는다. 적으면 원래 배율로 돌아갔을 때 메모가 작아진다
             return fit;
         }
 
@@ -224,7 +224,8 @@ namespace JjokPin
         {
             if (WindowState != FormWindowState.Normal) return;
             Note.Meta.X = Left; Note.Meta.Y = Top;
-            if (Note.Meta.Dpi == 0 && Size == opened) return; // 배율을 모르는 옛 메모는 크기를 바꿀 때까지 저장된 크기를 그대로 둔다
+            if (Size == opened) return; // 크기를 바꿀 때까지 저장된 크기를 그대로 둔다. 배율을 모르는 옛 메모이거나 화면에 맞춰 줄여 띄운 메모일 수 있다
+            opened = Size.Empty;
             Note.Meta.Width = Width; Note.Meta.Height = Height; Note.Meta.Dpi = (int)Math.Round(scale * 96);
         }
 
@@ -484,7 +485,8 @@ namespace JjokPin
         public void BringUp()
         {
             if (Note.Meta.Hidden) { Note.Meta.Hidden = false; Touch(); }
-            var fit = FitToScreens(Note.Meta);
+            var fit = FitToScreens(new NoteMeta { X = Note.Meta.X, Y = Note.Meta.Y, Width = Width, Height = Height }); // 저장된 크기는 화면보다 클 수 있다
+            if (Size == opened) opened = new Size(fit.Width, fit.Height);
             Bounds = new Rectangle(fit.X, fit.Y, fit.Width, fit.Height);
             Show();
             WindowState = FormWindowState.Normal;
