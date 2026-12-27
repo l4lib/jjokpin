@@ -204,9 +204,15 @@ namespace JjokPin
         // 처음 띄울 때: 그사이 화면 배율이 바뀌었으면 크기를 맞추고, 커진 메모가 화면 밖으로 나가지 않게 한다
         static Box FirstBounds(NoteMeta m, int dpi)
         {
+            int width = m.Width, height = m.Height, from = m.Dpi;
             if (!m.FitDpi(dpi)) return FitToScreens(m);
             var fit = FitToScreens(m, Geometry.Refit);
-            m.X = fit.X; m.Y = fit.Y; // 화면에 맞춰 줄인 크기는 적지 않는다. 적으면 원래 배율로 돌아갔을 때 메모가 작아진다
+            m.X = fit.X; m.Y = fit.Y;
+            if (fit.Width != m.Width || fit.Height != m.Height)
+            {
+                // 화면보다 커서 줄여 띄운 메모는 원래 크기와 배율을 그대로 둔다. 원래 배율로 돌아가면 제 크기가 되고, 이 배율로 다시 켜면 또 맞춘다
+                m.Width = width; m.Height = height; m.Dpi = from;
+            }
             return fit;
         }
 

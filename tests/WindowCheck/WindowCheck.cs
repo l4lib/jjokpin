@@ -67,6 +67,14 @@ static class WindowCheck
         form.Left += 5;
         form.Save();
         Check("big note: moved and saved, still big at the old scale", back() == "1000x700", back());
+        Func<NoteMeta, Box> open = m => (Box)typeof(NoteForm).GetMethod("FirstBounds", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { m, dpi });
+        var again = open(store.LoadAll().Single(n => n.Id == "big").Meta);
+        Check("big note: started again at this scale, still fits", again.X >= area.Left && again.Y >= area.Top && again.X + again.Width <= area.Right && again.Y + again.Height <= area.Bottom, again.X + "," + again.Y + " " + again.Width + "x" + again.Height);
+        var small = new NoteMeta { X = 50, Y = 50, Width = 150, Height = 120, Dpi = dpi / 2 };
+        open(small);
+        small.X = area.Right - 100; // 화면 끝에 걸쳐 둔 작은 메모
+        var edge = open(small);
+        Check("small note: left at the edge, stays there", edge.X == area.Right - 100 && edge.Width == 300 && edge.Height == 240, edge.X + " " + edge.Width + "x" + edge.Height);
         form.BringUp();
         Pump(100);
         form.Save();
