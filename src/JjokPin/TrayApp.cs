@@ -38,7 +38,7 @@ namespace JjokPin
             Theme.Dark = settings.Theme == Settings.DarkTheme;
             ToolStripManager.Renderer = new ThemeRenderer();
             using (var s = typeof(TrayApp).Assembly.GetManifestResourceStream("app.ico"))
-                AppIcon = new Icon(s);
+                AppIcon = new Icon(s, SystemInformation.IconSize); // 화면 배율에 맞는 크기
             ui.CreateControl();
             var forceHandle = ui.Handle;
 
