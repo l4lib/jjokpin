@@ -12,7 +12,7 @@ import hashlib, sys, zipfile
 name = "JjokPin-%s.zip" % sys.argv[1]
 with zipfile.ZipFile("dist/" + name, "w", zipfile.ZIP_DEFLATED) as z:
     for path, arc in (("src/JjokPin/bin/Release/net48/JjokPin.exe", "JjokPin.exe"), ("LICENSE", "LICENSE"), ("README.md", "README.md"), ("README.en.md", "README.en.md"),
-                      ("docs/banner.svg", "docs/banner.svg"), ("docs/logo.svg", "docs/logo.svg"), ("docs/screen-notes.png", "docs/screen-notes.png"), ("docs/screen-menu.png", "docs/screen-menu.png"), ("docs/screen-dark.png", "docs/screen-dark.png"), ("docs/screen-list.png", "docs/screen-list.png")):
+                      ("docs/banner.svg", "docs/banner.svg"), ("docs/logo.svg", "docs/logo.svg"), ("docs/screen-notes.png", "docs/screen-notes.png"), ("docs/screen-menu.png", "docs/screen-menu.png"), ("docs/screen-dark.png", "docs/screen-dark.png"), ("docs/screen-list.png", "docs/screen-list.png"), ("docs/screen-markdown.png", "docs/screen-markdown.png")):
         z.write(path, "JjokPin/" + arc)
 digest = hashlib.sha256(open("dist/" + name, "rb").read()).hexdigest()
 open("dist/" + name + ".sha256", "w").write("%s  %s\n" % (digest, name))

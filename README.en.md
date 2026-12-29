@@ -24,8 +24,8 @@
 - Keep multiple notes open and remember each note's position and size.
 - Choose from six pastel colors, keep notes on top, and set opacity from 40% to 100%.
 - Change the font size of each note and choose a font and default size for new notes.
-- Use the first line as a bold, prominent title.
-- It styles and displays basic Markdown text such as bold, title, list, and checkboxes right where you type.
+- The first line of the memo is displayed as the title in the bar at the top of the memo. You can set the title yourself if you wish.
+- It styles and displays basic Markdown text such as bold, title, list, and checkboxes right where you type. You can also format text using shortcuts `Ctrl+B` and `Ctrl+I`.
 - Press `Ctrl+Alt+N` to create a note; change the shortcut in Settings.
 - Search notes and restore hidden notes from the tray's note list.
 - Notes save automatically after you stop typing. Text is stored as Markdown.
@@ -52,9 +52,11 @@
 
 ## Get started
 
-1. Download `JjokPin-1.0.0.zip` from the [latest release](https://github.com/l4lib/jjokpin/releases/latest).
+1. Download `JjokPin-1.1.0.zip` from the [latest release](https://github.com/l4lib/jjokpin/releases/latest).
 2. Extract it to a folder where you can write files.
 3. Run `JjokPin.exe`. Do not run it from inside the archive.
+
+**Update from 1.0.0:** Close JjokPin and overwrite only `JjokPin.exe` with a new file. Leave the `JjokPinData` folder containing memos and settings as is.
 
 **Supported systems:** Windows 10 version 1903 or later, or Windows 11, with .NET Framework 4.8.
 
@@ -67,6 +69,9 @@
 | Pick a color | Right-click the top bar or use the `…` menu |
 | Set opacity and font size | Use the note's `…` menu (`F10` opens it) |
 | Change font size | Use the `…` menu or hold `Ctrl` while scrolling the mouse wheel |
+| Check font size | View the percentage displayed on the top bar of the note. The default size for a new note is 100%. |
+| Bold, italics, strikethrough | Select text and press `Ctrl+B`, `Ctrl+I`, `Ctrl+Shift+X`. Pressing again removes the formatting. |
+| Change Title | Double-click the top bar of the memo or select `제목 바꾸기…` (Change Title) from the `…` menu. If you leave it blank, the first line becomes the title again. |
 | Find or restore a note | Choose `노트 목록…` (Note list) from the tray menu |
 | Set the font and default size | Choose `글꼴…` (Font) from the tray menu |
 | Hide a note | Click `×`. The note is not deleted. |
@@ -83,10 +88,11 @@ The app interface and menus are in Korean.
 
 ## Markdown
 
-When you write Markdown in a memo, it styles and displays the text immediately as you type. Since the text is saved exactly as it is, the content remains the same even if you open the `.md` file in a different editor. Symbols such as `**` and `#` are not deleted but remain faint.
+When you write Markdown in a memo, it styles and displays the text immediately as you type. Since the text is saved exactly as it is, the content remains the same even if you open the `.md` file in a different editor. Symbols such as `**` and `#` are visible only on the line where the cursor is located and are hidden on other lines. Since they are only hidden and not deleted, the symbols remain in saved `.md` files, copied text, and search results. List symbols and checkboxes are always visible.
 
 - If the first line does not have Markdown, that line is displayed in large, bold format as the title of the note. If the first line has Markdown, it is formatted the same as the other lines.
-- Markdown symbols such as `#` and `-` are not displayed in the titles visible in the note list.
+- Selecting text and pressing `Ctrl+B` (Bold), `Ctrl+I` (Italic), or `Ctrl+Shift+X` (Strikethrough) adds symbols before and after the text, and pressing them again removes the symbols. If no text is selected, a pair of symbols is inserted and the cursor is placed between them. After finishing typing, pressing the shortcut key one more time moves the cursor outside the symbols.
+- Symbols such as `#` and `-` do not appear in the titles visible at the top of the memo and in the note list.
 - `# Title`, `## Title`, `### Title`: Title line (three levels size)
 - `**bold**`, `*italic*`, `~~strike~~`
 - `` `code` ``: Code inside a line. Wrapping it in three backticks creates a code block.
@@ -103,7 +109,7 @@ Select a lock method in `설정…` (setting…) → `바꾸기…` (Change…).
 - **Lock selected memos only**: Lock memos one by one from the `…` menu. Tapping a locked memo will prompt for a password and unlock only that memo.
 - **Full Lock**: All notes are unlocked by entering a password once when starting the JjokPin program. It encrypts all existing notes, notes in `trash`, and newly created notes.
 
-Locked notes display only a lock icon instead of text, and appear as `잠긴 메모` (Locked Memo) in the window name and note list. If you need a distinguishing name, use `별명…` (alias…) from the `…` menu. **Aliases are not encrypted.**
+Locked notes display only a lock icon instead of text, and appear as `잠긴 메모` (Locked Memo) in the window name and note list. The user-defined title is also encrypted along with the text. While unlocked, the title is displayed only in the top bar of the memo. If you need a distinguishing name, use `별명…` (alias…) from the `…` menu. **Aliases are not encrypted.**
 
 **If the memo is automatically locked again**
 
@@ -120,7 +126,7 @@ Text copied from a locked note does not appear in the Windows Clipboard history,
 
 - Malicious programs, keystroke interception, and programs that read computer memory while unlocked
 - Another person viewing the screen or filming the screen with a mobile phone when the memo is unlocked and the user leaves their seat
-- Files that were already copied or backed up before locking, and deleted originals that may remain on the disk. For passwords for other services already written in the memo, it is safer to change them to new passwords for those services after locking the memo.
+- Files that were already copied or backed up before locking, and deleted originals that may remain on the disk. This also includes titles chosen directly by the user. For passwords for other services already written in the memo, it is safer to change them to new passwords for those services after locking the memo.
 - Guessing short or obvious passwords
 - Deleting locked memo files or replacing them with older files. The memo's color, location, nickname, modification time, and approximate length are also visible.
 
@@ -171,7 +177,7 @@ Copy the `JjokPinData` folder with `JjokPin.exe`. Make sure the USB drive or des
 <details>
 <summary>Where are my notes stored?</summary>
 
-They are stored in `JjokPinData` beside the executable. Note text is in `.md` files; colors, position, and other appearance settings are in `.json` files.
+They are stored in `JjokPinData` beside the executable. The memo body is saved in file `.md`. The color, position, and user-defined title are saved in file `.json`.
 </details>
 
 <details>
@@ -200,7 +206,7 @@ The executable is unsigned, so Windows SmartScreen may show a warning. Confirm t
 To check the downloaded zip's SHA-256 checksum in PowerShell:
 
 ```powershell
-Get-FileHash .\JjokPin-1.0.0.zip
+Get-FileHash .\JjokPin-1.1.0.zip
 ```
 
 Compare the output with the SHA-256 value listed on the release page.
