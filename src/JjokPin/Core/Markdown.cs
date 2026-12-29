@@ -526,6 +526,21 @@ namespace JjokPin.Core
             return text.Length == 0 ? line : text;
         }
 
+        /// <summary>비어 있지 않은 줄을 차례로, 꾸밈 기호를 빼고(목록 미리보기). 코드 블록 안의 글은 그대로 두고 ``` 줄은 뺀다. 첫 줄은 제목이라 건너뛴다.</summary>
+        public static IEnumerable<string> PlainBelowTitle(string text)
+        {
+            bool inFence = false, title = true;
+            using (var lines = new System.IO.StringReader(text))
+                for (var line = lines.ReadLine(); line != null; line = lines.ReadLine())
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    var fence = FenceRe.IsMatch(line);
+                    if (fence) inFence = !inFence;
+                    if (!title && !fence) yield return inFence ? line.Trim() : Plain(line).Trim();
+                    title = false;
+                }
+        }
+
         /// <summary>index 위치의 글자가 체크 칸([ ] 또는 [x])이면 그 칸이 시작하는 위치, 아니면 -1.</summary>
         public static int CheckboxAt(string text, int index)
         {

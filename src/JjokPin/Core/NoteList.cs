@@ -20,7 +20,7 @@ namespace JjokPin.Core
             return lines.Length == 0 ? NewName : Cut(Markdown.Plain(lines[0]), 80);
         }
 
-        public static string Preview(string text) => Cut(string.Join(" · ", Lines(text).Skip(1).Take(3).Select(l => l.TrimStart('•', ' '))), 120);
+        public static string Preview(string text) => Cut(string.Join(" · ", Markdown.PlainBelowTitle(text).Take(3).Select(l => l.TrimStart('•', ' '))), 120);
 
         public static bool Matches(string text, string query) =>
             string.IsNullOrWhiteSpace(query) || text.IndexOf(query.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0;

@@ -773,6 +773,13 @@ public class ThemeTests
         Xunit.Assert.Equal("장보기", JjokPin.Core.NoteList.Title(text));
         Xunit.Assert.Equal("우유 · 사과", JjokPin.Core.NoteList.Preview(text));
         Xunit.Assert.Equal("새 메모", JjokPin.Core.NoteList.Title("  \r\n"));
+        // 미리보기에도 꾸밈 기호가 보이지 않는다. 짝이 없는 기호와 코드 블록 안의 글은 그대로다
+        Xunit.Assert.Equal("작은 제목 · 굵게 기울임 지움 코드 · 할 일", JjokPin.Core.NoteList.Preview("제목\r\n## 작은 제목\r\n**굵게** *기울임* ~~지움~~ `코드`\r\n- [ ] 할 일\r\n넷째"));
+        Xunit.Assert.Equal("인용 · 1. 첫째 · 3 * 4 ** 5", JjokPin.Core.NoteList.Preview("제목\n> 인용\n1. 첫째\n3 * 4 ** 5"));
+        Xunit.Assert.Equal("# 주석 **a** · 밖", JjokPin.Core.NoteList.Preview("제목\n```sh\n# 주석 **a**\n```\n**밖**"));
+        Xunit.Assert.Equal("# 안", JjokPin.Core.NoteList.Preview("```\n# 안\n```"));
+        Xunit.Assert.Equal("", JjokPin.Core.NoteList.Preview("제목뿐"));
+        Xunit.Assert.True(JjokPin.Core.NoteList.Matches("제목\n**굵게**", "**굵게**")); // 검색은 적은 글 그대로
         Xunit.Assert.True(JjokPin.Core.NoteList.Matches("Milk and 우유", "milk"));
         Xunit.Assert.False(JjokPin.Core.NoteList.Matches("우유", "빵"));
         var now = new System.DateTime(2026, 12, 16, 12, 0, 0);
