@@ -28,7 +28,7 @@ with open(os.path.join(HERE, "icon.svg"), "rb") as f:
     svg = base64.b64encode(f.read()).decode()
 
 
-# 창은 늘 256 으로 두고 왼쪽 위 n×n 만 자른다(작은 창을 못 여는 크롬이 있음)
+# 창은 늘 512 로 두고 왼쪽 위 n×n 만 자른다(창 크기에 위쪽 틀까지 넣는 크롬은 그리는 자리가 더 작음)
 def draw(n):
     with tempfile.TemporaryDirectory() as tmp:
         page, shot = os.path.join(tmp, "p.html"), os.path.join(tmp, "p.png")
@@ -36,7 +36,7 @@ def draw(n):
             f.write('<body style="margin:0;background:transparent"><img style="display:block" width=%d height=%d '
                     'src="data:image/svg+xml;base64,%s">' % (n, n, svg))
         subprocess.run([*chrome, "--headless", "--hide-scrollbars", "--force-device-scale-factor=1",
-                        "--default-background-color=00000000", "--window-size=256,256",
+                        "--default-background-color=00000000", "--window-size=512,512",
                         "--user-data-dir=" + os.path.join(tmp, "u"), "--screenshot=" + shot, "file://" + page],
                        check=True, stderr=subprocess.DEVNULL)
         return Image.open(shot).convert("RGBA").crop((0, 0, n, n))
