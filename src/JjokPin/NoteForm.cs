@@ -70,7 +70,7 @@ namespace JjokPin
                 // 좁은 메모에서는 "읽기 전용 파일이…" 처럼 잘리지 않게 짧은 말로 바꾼다
                 var captions = Note.ReadOnly ? new[] { "글자 형식을 몰라 고칠 수 없음", "읽기 전용" }
                     : Note.Unwritable ? new[] { "읽기 전용 파일이라 저장 안 됨", "저장 안 됨" } : null;
-                Func<string, int> wide = text => TextRenderer.MeasureText(e.Graphics, text, headerFont, Size.Empty, TextFormatFlags.NoPadding).Width;
+                Func<string, int> wide = text => TextRenderer.MeasureText(e.Graphics, text, headerFont, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
                 // 점 때문에 짧은 알림도 못 들어가면 알림이 먼저다
                 var crowded = captions != null && wide(captions[1]) > pin.Left - left - Px(15);
                 if (header.Tag is Color dot && !crowded) // 어두운 테마: 바탕이 같으므로 작은 점으로 메모 색을 알린다

@@ -336,7 +336,7 @@ namespace JjokPin.Core
             var look = Path.Combine(dir, id + ".json");
             var was = title != null && File.Exists(look) ? File.ReadAllBytes(look) : null;
             try { store.HideTitles(dir, x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase)); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { store.Delete(locked); throw; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { store.Delete(locked); if (was != null) store.WriteAtomic(look, was); throw; }
             try { DeleteOriginal(plain, locked); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { if (was != null && !File.Exists(locked)) store.WriteAtomic(look, was); throw; }
             return text;

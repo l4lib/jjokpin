@@ -143,6 +143,17 @@ static class WindowCheck
         Check("own title stays while typing, and is saved", heading() == "내 제목" && store.LoadAll().Single(n => n.Id == form.Note.Id).Title == "내 제목", heading());
         ask("", DialogResult.OK);
         Check("emptied: back to the first line", heading() == "장보기 목록", heading());
+        // & 도 한 글자로 재고 그린다. 폭을 모자라게 재면 자리가 남아도 … 으로 잘린다
+        Func<string, int> end = title =>
+        {
+            ask(title, DialogResult.OK);
+            var shot = Header(form);
+            for (var x = Field<Control>(form, "pin").Left - 1; x > 0; x--)
+                for (var y = 3; y < shot.Height - 3; y++) if (shot.GetPixel(x, y) != shot.GetPixel(2, 3)) return x;
+            return 0;
+        };
+        int without = end("RD 정리"), with = end("R&D 정리");
+        Check("& in the title is not cut", with - without >= 5, without + " -> " + with);
         ask("숨길제목", DialogResult.OK);
 
         // 글자 확대율: 휠로 바꾸면 위쪽 바가 바로 바뀌고, 투명도는 위쪽 바에 나오지 않는다

@@ -282,6 +282,37 @@ public sealed class TitleTests : IDisposable
         }
     }
 
+    // 모양 파일의 제목을 지운 뒤 남은 파일을 못 지워 잠그기가 멈추면, 지운 제목을 바로 되돌린다
+    [Fact]
+    public void LockStopsAfterTitleIsCleared_titleComesBackWithoutSaving()
+    {
+        var hit = 0;
+        for (var i = 0; i < 20 && hit < 3; i++) // 폴더를 읽는 순서는 정해져 있지 않아, 제목을 먼저 지운 경우가 나올 때까지 한다
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            var store = Store();
+            var a = Add(store, Body, Name);
+            var vault = Open(store);
+            var keys = vault.Create(Pass, LockMode.Selected);
+            var look = Path.Combine(Notes, a.Id + ".json");
+            for (var n = 0; n < 6; n++) File.Copy(look, look + ".broken" + (n == 0 ? "" : n.ToString()));
+            store.BeforeDisk = what =>
+            {
+                if (!what.StartsWith("delete ") || !what.Contains(".broken") || File.ReadAllText(look).Contains("\"Title\"")) return;
+                hit++;
+                throw new IOException(what);
+            };
+            try { vault.Lock(a, keys); } catch (IOException) { }
+            store.BeforeDisk = null;
+            if (a.Encrypted) continue;
+            var again = Store().LoadAll().Single(n => n.Id == a.Id);
+            Assert.False(again.Encrypted);
+            Assert.Equal(Name, again.Title);
+            Assert.Equal(Body, again.Text);
+        }
+        Assert.True(hit > 0);
+    }
+
     [Theory]
     [InlineData(12.75f, 1, 12.75f, 13.75f)]
     [InlineData(12f, 1, 12.75f, 12.75f)] // 기본 크기를 건너뛰지 않는다
