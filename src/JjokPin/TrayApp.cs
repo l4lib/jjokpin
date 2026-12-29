@@ -24,6 +24,8 @@ namespace JjokPin
 
         public Icon AppIcon { get; }
         public string FontFamily => settings.FontFamily;
+        /// <summary>새 메모의 글자 크기. 메모 위쪽 바에 100% 로 보인다.</summary>
+        public float NormalFont => settings.FontSize;
         ListForm list;
         readonly ToolStripMenuItem lockNow;
 

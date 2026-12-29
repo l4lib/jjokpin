@@ -25,7 +25,10 @@ namespace JjokPin.Core
         /// <summary>잠긴 메모를 구별하는 별명. 이 파일(.json)에 그대로 남으므로 암호화되지 않는다.</summary>
         [DataMember(EmitDefaultValue = false)] public string Alias;
 
-        public const int MaxAlias = 30;
+        /// <summary>따로 정한 제목. 저장할 때 Note.Title 을 옮겨 적는다. 잠긴 메모의 제목은 여기 두지 않고 글과 함께 암호화한다.</summary>
+        [DataMember(EmitDefaultValue = false)] public string Title;
+
+        public const int MaxAlias = 30, MaxTitle = 60;
 
         // DataContractJsonSerializer 는 생성자를 건너뛰므로, 빠진 항목이 0이 되지 않게 기본값을 다시 넣는다
         [OnDeserializing]
@@ -35,11 +38,25 @@ namespace JjokPin.Core
             Opacity = 1.0; FontSize = DefaultFont;
         }
 
-        public static string CleanAlias(string s)
+        public static string CleanAlias(string s) => Clean(s, MaxAlias);
+
+        public static string CleanTitle(string s) => Clean(s, MaxTitle);
+
+        static string Clean(string s, int max)
         {
-            s = System.Text.RegularExpressions.Regex.Replace(s ?? "", @"\s+", " ").Trim();
-            return s.Length == 0 ? null : s.Length > MaxAlias ? s.Substring(0, MaxAlias) : s;
+            s = System.Text.RegularExpressions.Regex.Replace((s ?? "").Replace("\0", ""), @"\s+", " ").Trim();
+            return s.Length == 0 ? null : s.Length <= max ? s : s.Substring(0, char.IsHighSurrogate(s[max - 1]) ? max - 1 : max);
         }
+
+        /// <summary>한 칸 크거나 작은 글자 크기. 기본 크기를 건너뛰지 않고 한 번 멈춘다(위쪽 바에 100% 로 보이는 크기).</summary>
+        public static float StepFont(float size, int by, float normal)
+        {
+            var next = System.Math.Max(MinFont, System.Math.Min(MaxFont, size + by));
+            return (size - normal) * (next - normal) < 0 ? normal : next;
+        }
+
+        /// <summary>기본 크기에 견준 글자 크기(%).</summary>
+        public static int Zoom(float size, float normal) => (int)System.Math.Round(size * 100.0 / normal);
 
         /// <summary>
         /// 지금 화면 배율에 맞게 크기를 바꾼다. 바꿨으면 true. 전의 배율을 모르면 크기도 배율도 그대로 둔다.
@@ -89,6 +106,9 @@ namespace JjokPin.Core
         /// <summary>디스크에 있다고 알고 있는 글. 같으면 .md 를 다시 쓰지 않아 다른 편집기로 고친 내용을 덮지 않는다.</summary>
         internal string SavedText;
         public NoteMeta Meta = new NoteMeta();
+        /// <summary>따로 정한 제목. 없으면 null 이고 첫 줄이 제목이다. 잠겨 있는 동안에는 글처럼 메모리에도 없다.</summary>
+        public string Title;
+        internal string SavedTitle; // 잠긴 파일에 있다고 알고 있는 제목
         /// <summary>글을 마지막으로 고친 때(.md 파일 시각).</summary>
         public System.DateTime Modified;
     }

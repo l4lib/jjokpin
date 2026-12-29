@@ -56,6 +56,19 @@ namespace JjokPin.Core
             this.store = store;
             this.iterations = iterations;
             Reload();
+            // 잠그거나 푸는 도중에 꺼졌으면 잠긴 메모의 제목이 모양 파일에 남아 있을 수 있다. 제목은 잠긴 파일 안에도 있다
+            foreach (var dir in new[] { store.NotesDir, store.TrashDir })
+                try { HideTitles(dir, Mode == LockMode.All); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { } // 다음에 켤 때 다시 한다
+        }
+
+        /// <param name="orphans">글 파일이 없는 모양 파일에서도 지운다.</param>
+        void HideTitles(string dir, bool orphans)
+        {
+            var locked = new HashSet<string>(NoteStore.Ids(dir, NoteStore.Locked), StringComparer.OrdinalIgnoreCase);
+            if (locked.Count == 0 && !orphans) return;
+            var plain = new HashSet<string>(NoteStore.Ids(dir, NoteStore.Plain).Concat(NoteStore.Leftovers(dir).Select(l => l.Value)), StringComparer.OrdinalIgnoreCase);
+            store.HideTitles(dir, id => locked.Contains(id) || orphans && !plain.Contains(id));
         }
 
         /// <summary>쓸 수 없는 암호면 이유, 괜찮으면 null.</summary>
@@ -170,7 +183,8 @@ namespace JjokPin.Core
             var result = LockFile.Open(data, master, out envelope, out key, out payload);
             // 암호는 맞다고 확인된 키인데 머리 부분이 안 맞으면 파일이 깨진 것이다
             if (result != OpenResult.Ok) return known != null ? OpenResult.Damaged : result;
-            note.Text = note.SavedText = NoteStore.Utf8.GetString(payload);
+            note.Text = note.SavedText = NoteStore.Unpack(payload, out note.Title);
+            note.SavedTitle = note.Title;
             note.Envelope = envelope;
             note.Key = key;
             return OpenResult.Ok;
@@ -180,11 +194,11 @@ namespace JjokPin.Core
         public void Close(Note note)
         {
             if (!note.Encrypted || note.Sealed) return;
-            if (note.Text != note.SavedText) throw new InvalidOperationException("저장하지 않은 글이 있습니다.");
+            if (note.Text != note.SavedText || note.Title != note.SavedTitle) throw new InvalidOperationException("저장하지 않은 글이 있습니다.");
             Array.Clear(note.Key, 0, note.Key.Length);
             note.Key = note.Envelope = null;
             note.Text = "";
-            note.SavedText = null;
+            note.SavedText = note.Title = note.SavedTitle = null;
         }
 
         /// <summary>보통 메모를 암호화한다. 디스크에 있는 글을 기준으로 하므로 다른 편집기로 고친 내용도 남는다.</summary>
@@ -193,11 +207,13 @@ namespace JjokPin.Core
             if (note.Encrypted) return;
             store.Save(note);
             byte[] envelope, key;
-            var text = EncryptFile(store.NotesDir, note.Id, keys.Current, out envelope, out key);
+            string title;
+            var text = EncryptFile(store.NotesDir, note.Id, keys.Current, out envelope, out key, out title);
             note.Encrypted = true;
             note.Envelope = envelope;
             note.Key = key;
             note.Text = note.SavedText = text;
+            note.Title = note.SavedTitle = title;
         }
 
         /// <summary>잠금을 없애고 보통 텍스트 파일로 되돌린다. 메모가 풀려 있어야 한다.</summary>
@@ -208,27 +224,47 @@ namespace JjokPin.Core
             var plain = Path.Combine(store.NotesDir, note.Id + NoteStore.Plain);
             var locked = store.PathOf(note);
             byte[] data;
+            string title;
             // 메모가 비어 있으면 저장하기 전에 잠긴 파일을 열어, 그 안도 비어 있을 때만 푼다. 먼저 저장하면 남아 있던 글을 빈 글로 덮는다
-            if (note.Text.Length == 0 && (!LockFile.OpenBody(File.ReadAllBytes(locked), note.Key, out data) || data.Length > 0))
+            if (note.Text.Length == 0 && (!LockFile.OpenBody(File.ReadAllBytes(locked), note.Key, out data) || NoteStore.Unpack(data, out title).Length > 0))
                 throw new IOException("잠긴 파일에는 글이 있는데 메모가 비어 있어, 잠긴 파일을 그대로 남겼습니다. 쪽핀을 다시 켜서 글을 확인해 주세요: " + note.Id + NoteStore.Locked);
             // 시작할 때 없던 파일도 그사이 생길 수 있으므로 디스크를 직접 본다
             RefuseOtherText(plain, note.Text);
             RefuseOtherText(plain + ".tmp", note.Text);
             store.Save(note);
             // 메모리의 글이 아니라 잠긴 파일에 든 글을 옮기고, 쓴 파일을 다시 열어 그 글과 같을 때만 잠긴 파일을 지운다
-            if (!LockFile.OpenBody(File.ReadAllBytes(locked), note.Key, out data) || !data.SequenceEqual(NoteStore.Utf8.GetBytes(note.Text))) throw Differs(note);
-            store.WriteAtomic(plain, data, written => { if (!written.SequenceEqual(data)) throw Differs(note); });
+            if (!LockFile.OpenBody(File.ReadAllBytes(locked), note.Key, out data) || !data.SequenceEqual(NoteStore.Utf8.GetBytes(NoteStore.Pack(note.Text, note.Title)))) throw Differs(note);
+            data = NoteStore.Utf8.GetBytes(note.Text);
+            try { store.WriteAtomic(plain, data, written => { if (!written.SequenceEqual(data)) throw Differs(note); }); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Drop(plain + ".tmp"); // 메모는 잠긴 채로 있으므로 쓰다 만 읽히는 글을 남기지 않는다. 다른 글이 아닌 것은 위에서 봤다
+                throw;
+            }
             if (!File.ReadAllBytes(plain).SequenceEqual(data))
             {
                 store.Delete(plain); // 방금 쓴 잘못된 파일이다. 있던 글은 위에서 잠긴 파일에 들어 있음을 확인했다
                 throw Differs(note);
             }
             File.SetLastWriteTime(plain, note.Modified);
-            DeleteOriginal(locked, plain);
+            if (note.Title != null) // 잠긴 파일을 지우기 전에 제목을 옮겨 둔다. 도중에 꺼져도 어느 한쪽에는 있다
+            {
+                note.Meta.Title = note.Title;
+                try { store.WriteAtomic(Path.Combine(store.NotesDir, note.Id + ".json"), NoteStore.ToJson(note.Meta)); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Drop(plain); HideTitles(store.NotesDir, false); throw; }
+            }
+            try { DeleteOriginal(locked, plain); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { HideTitles(store.NotesDir, false); throw; }
             note.Encrypted = false;
             note.Key = note.Envelope = null;
             note.Meta.Alias = null;
             store.Save(note);
+        }
+
+        void Drop(string path)
+        {
+            try { store.Delete(path); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
         }
 
         static IOException Differs(Note note) => new IOException("보통 파일로 쓴 글이 잠긴 파일의 글과 달라 잠긴 파일을 남겼습니다: " + note.Id + NoteStore.Locked);
@@ -275,25 +311,34 @@ namespace JjokPin.Core
         }
 
         /// <param name="source">글을 읽고, 다 잠근 뒤 지울 파일. 없으면 id.md.</param>
-        string EncryptFile(string dir, string id, MasterKey master, out byte[] envelope, out byte[] key, string source = null)
+        string EncryptFile(string dir, string id, MasterKey master, out byte[] envelope, out byte[] key, out string title, string source = null)
         {
+            string old;
             var plain = source ?? Path.Combine(dir, id + NoteStore.Plain);
             var locked = Path.Combine(dir, id + NoteStore.Locked);
             var text = ReadStrict(plain, source != null);
             // 켜 둔 동안 누가 같은 이름의 잠긴 파일을 넣었을 수 있다. 같은 글로 확인되지 않으면 덮지 않는다
             byte[] payload;
+            old = null;
             var fresh = !File.Exists(locked);
-            if (!fresh && !(Opens(File.ReadAllBytes(locked), master, out payload) && NoteStore.Utf8.GetString(payload) == text))
+            if (!fresh && !(Opens(File.ReadAllBytes(locked), master, out payload) && NoteStore.Unpack(payload, out old) == text))
                 throw new IOException("같은 이름의 잠긴 파일이 이미 있어 잠그지 않았습니다. 둘 다 그대로 두었습니다. 쪽핀을 다시 켜고 암호를 넣으면 따로 나눕니다: " + id + NoteStore.Locked);
+            title = store.TitleIn(dir, id) ?? old;
             var modified = File.GetLastWriteTime(plain);
             key = LockFile.Random(32);
             envelope = LockFile.Wrap(LockFile.NoteKind, master, key);
-            store.WriteLocked(locked, envelope, key, text, fresh);
+            store.WriteLocked(locked, envelope, key, NoteStore.Pack(text, title), fresh);
             File.SetLastWriteTime(locked, modified);
             // 바꿔 넣은 파일을 마스터 키부터 다시 열어 비교한 뒤에만 원본을 지운다
-            if (!Opens(File.ReadAllBytes(locked), master, out payload) || NoteStore.Utf8.GetString(payload) != text)
+            if (!Opens(File.ReadAllBytes(locked), master, out payload) || NoteStore.Unpack(payload, out old) != text || old != title)
                 throw new IOException("암호화한 파일을 다시 열어 보니 글이 달랐습니다. 원래 파일은 그대로 두었습니다.");
-            DeleteOriginal(plain, locked);
+            // 읽히는 제목을 먼저 지운다. 못 지우면 잠그지 않은 것으로 되돌린다
+            var look = Path.Combine(dir, id + ".json");
+            var was = title != null && File.Exists(look) ? File.ReadAllBytes(look) : null;
+            try { store.HideTitles(dir, x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase)); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { store.Delete(locked); throw; }
+            try { DeleteOriginal(plain, locked); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { if (was != null && !File.Exists(locked)) store.WriteAtomic(look, was); throw; }
             return text;
         }
 
@@ -317,7 +362,8 @@ namespace JjokPin.Core
                     if (there == "" || text != null && there == text) { store.Delete(path); return; }
                     var other = store.FreeId(id);
                     byte[] envelope, key;
-                    EncryptFile(dir, other, keys.Current, out envelope, out key, path);
+                    string title;
+                    EncryptFile(dir, other, keys.Current, out envelope, out key, out title, path);
                     CopyLook(dir, id, other);
                     added.Add(other);
                 });
@@ -329,14 +375,18 @@ namespace JjokPin.Core
         {
             var data = File.ReadAllBytes(Path.Combine(dir, id + NoteStore.Locked));
             byte kind; byte[] salt, payload; int count;
+            string title;
             var master = LockFile.TryReadHead(data, out kind, out salt, out count) ? keys.Find(salt) : null;
-            return master != null && Opens(data, master, out payload) ? NoteStore.Utf8.GetString(payload) : null;
+            return master != null && Opens(data, master, out payload) ? NoteStore.Unpack(payload, out title) : null;
         }
 
-        static void CopyLook(string dir, string id, string other)
+        // 색과 위치만 옮긴다. 제목이 같으면 어느 쪽인지 모르고, 잠긴 메모 옆에 읽히는 제목이 남는다
+        void CopyLook(string dir, string id, string other)
         {
             var look = Path.Combine(dir, id + ".json");
-            if (other != id && File.Exists(look)) File.Copy(look, Path.Combine(dir, other + ".json"), true);
+            if (other == id || !File.Exists(look)) return;
+            File.Copy(look, Path.Combine(dir, other + ".json"), true);
+            store.HideTitles(dir, x => x == other);
         }
 
         // ── 멈췄던 일 마저 하기 ──
@@ -366,9 +416,11 @@ namespace JjokPin.Core
                 {
                     var name = lockedTrash.Contains(id) ? Settle(store.TrashDir, id, keys) : id;
                     byte[] envelope, key;
-                    if (name != null) EncryptFile(store.TrashDir, name, keys.Current, out envelope, out key);
+                    string title;
+                    if (name != null) EncryptFile(store.TrashDir, name, keys.Current, out envelope, out key, out title);
                 });
             LockLeftovers(store.TrashDir, keys, failed);
+            Try(failed, () => { HideTitles(store.NotesDir, true); HideTitles(store.TrashDir, true); });
             return failed;
         }
 

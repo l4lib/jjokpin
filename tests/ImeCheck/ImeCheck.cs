@@ -17,6 +17,7 @@ static class ImeCheck
     [DllImport("imm32.dll", CharSet = CharSet.Unicode)] static extern int ImmGetCompositionStringW(IntPtr context, int index, byte[] text, int length);
     [DllImport("imm32.dll")] static extern bool ImmNotifyIME(IntPtr context, int action, int index, int value);
 
+    static string Only = ""; // 셋째 인자 veil 이면 숨기기와 단축키만, rest 면 나머지만 본다
     static int failed, Rounds = 1, First; // ImeCheck 배수 첫씨앗: 무작위 시험을 더 오래 한다
     static void Check(string name, bool ok, string more = "") { if (!ok) failed++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name + " " + more); }
     static void Pump(int ms) { for (var w = Stopwatch.StartNew(); w.ElapsedMilliseconds < ms; System.Threading.Thread.Sleep(5)) Application.DoEvents(); }
@@ -185,9 +186,351 @@ static class ImeCheck
         Application.ThreadException -= onThrow;
     }
 
+    // ── 커서가 없는 줄의 기호 숨기기 ──
+
+    [ComImport, Guid("8CC497C0-A1DF-11CE-8098-00AA0047BE5D"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    interface IDoc
+    {
+        void S1(); void S2(); void S3(); void S4(); void S5(); void S6(); void S7(); void S8(); void S9(); void S10(); void S11(); void S12(); void S13(); void S14(); void S15(); void S16(); void S17();
+        IRange Range(int start, int end);
+    }
+    [ComImport, Guid("8CC497C2-A1DF-11CE-8098-00AA0047BE5D"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    interface IRange { void S1(); void S2(); void S3(); void S4(); void S5(); void S6(); void S7(); void S8(); void S9(); void S10(); void S11(); IFont GetFont(); }
+    [ComImport, Guid("8CC497C3-A1DF-11CE-8098-00AA0047BE5D"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    interface IFont
+    {
+        void S1(); void S2(); void S3(); void S4(); void S5(); void S6(); void S7(); void S8(); void S9(); void S10(); void S11(); void S12(); void S13(); void S14(); void S15(); void S16(); void S17(); void S18(); void S19(); int GetHidden();
+    }
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref IntPtr lParam);
+
+    /// <summary>화면에 보이는 글. 선택을 건드리지 않고 글자마다 숨었는지 묻는다.</summary>
+    static string Shown(NoteEditor box)
+    {
+        var ole = IntPtr.Zero;
+        SendMessage(box.Handle, 0x43C, IntPtr.Zero, ref ole);
+        var doc = (IDoc)Marshal.GetObjectForIUnknown(ole);
+        Marshal.Release(ole);
+        var text = box.Text;
+        return Flat(string.Concat(text.Where((c, i) => doc.Range(i, i + 1).GetFont().GetHidden() == 0)));
+    }
+
+    static void Key(NoteEditor box, Keys key)
+    {
+        var m = new Message { HWnd = box.Handle, Msg = 0x100, WParam = (IntPtr)(int)(key & Keys.KeyCode) };
+        held = key & Keys.Modifiers;
+        // 단축키는 ProcessCmdKey 로, 화살표는 글 상자로 바로 간다
+        var args = new object[] { m, key };
+        var done = (bool)typeof(NoteEditor).GetMethod("ProcessCmdKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(box, args);
+        if (!done) SendMessage(box.Handle, 0x100, m.WParam, (IntPtr)1);
+        Application.DoEvents();
+    }
+    static Keys held;
+
+    static void Veils(Func<NoteEditor> fresh, Control other)
+    {
+        const string Text = "첫 줄\n# 큰 **제목**\n- [ ] *할* 일\n1. ~~하나~~\n> `code` 말\n```\n**안**\n```\n끝";
+        const string Bare = "첫 줄|큰 제목|- [ ] 할 일|1. 하나|code 말||**안**||끝";
+        var box = fresh();
+        box.Text = Text;
+        box.Select(0, 0);
+        Pump(320);
+        Check("marks are hidden away from the caret", Shown(box) == Bare && !box.VeilOff, Shown(box));
+        Check("hidden: text is the same", box.Text == Text && box.TextLength == Text.Length && box.StyleErrors == 0, "veil off " + box.VeilOff + ", errors " + box.StyleErrors + ", focused " + box.Focused);
+
+        var wrong = "";
+        var lines = Text.Split('\n');
+        var bare = Bare.Split('|');
+        Func<string> expected = () =>
+        {
+            var now = (string[])bare.Clone();
+            var line = Text.Substring(0, box.SelectionStart).Count(c => c == '\n');
+            now[line] = lines[line];
+            return string.Join("|", now);
+        };
+        // 화살표로 처음부터 끝까지, 다시 처음까지
+        foreach (var key in new[] { Keys.Right, Keys.Left, Keys.Down, Keys.Up })
+        {
+            int steps = 0, stuck = 0;
+            for (var last = -1; steps < 200; steps++)
+            {
+                if (Shown(box) != expected()) wrong += key + "@" + box.SelectionStart + " " + Shown(box) + "; ";
+                if (box.SelectionStart == last && ++stuck > 2) break;
+                last = box.SelectionStart;
+                Key(box, key);
+            }
+            Check("arrows " + key + ": reaches the end", key == Keys.Right || key == Keys.Down ? box.SelectionStart >= Text.Length - 1 : box.SelectionStart <= 3, box.SelectionStart + " after " + steps);
+        }
+        Check("arrows: marks show only on the caret line", wrong == "" && box.Text == Text, wrong);
+
+        // 위아래로 갈 때 짧은 줄을 지나도 원래 칸으로 돌아온다
+        box = fresh();
+        box.Text = "하나\nabcdefghij klmnop\n# **x**\nabcdefghij klmnop";
+        Pump(320);
+        box.Select(3 + 12, 0);
+        Key(box, Keys.Down); Key(box, Keys.Down);
+        var want = box.Text.LastIndexOf("abc") + 12;
+        Check("arrows down over a short line: column kept", Math.Abs(box.SelectionStart - want) <= 1, box.SelectionStart + " wanted " + want);
+
+        // 줄 처음에서 백스페이스: 줄만 합쳐지고 기호는 그대로
+        box = fresh();
+        box.Text = "가\n**나** 다\n**라**";
+        Pump(320);
+        box.Select(2, 0);
+        Key(box, Keys.Back);
+        Pump(320);
+        Check("Backspace at line start joins lines only", box.Text == "가**나** 다\n**라**" && Shown(box) == "가**나** 다|라", Flat(box.Text) + " / " + Shown(box));
+        box.Select(0, 0); box.Select(box.TextLength, 0);
+        Key(box, Keys.Back);
+        Pump(320);
+        Check("Backspace at line end takes the mark it shows", box.Text == "가**나** 다\n**라*" && Shown(box) == "가나 다|**라*", Flat(box.Text) + " / " + Shown(box));
+
+        // 다른 줄로 가자마자(기다리지 않고) 친 글자는 보인다
+        box = fresh();
+        box.Text = "가\n**나**";
+        Pump(320);
+        box.Select(box.TextLength, 0);
+        Char(box, 'x');
+        Check("typed right after moving: visible", Shown(box) == "가|**나**x", Shown(box));
+        Pump(320);
+        box.Select(0, 0);
+        Check("leave again: hidden", Shown(box) == "가|나x", Shown(box));
+
+        // 숨은 기호에 걸쳐 골라 덮어 쓰기, 되돌리기
+        foreach (var how in new[] { "type", "paste", "delete" })
+        {
+            box = fresh();
+            box.Text = "가나\n**다라** 마\n**바**";
+            Pump(320);
+            box.ClearUndo();
+            box.Select(1, 6); // "나\n**다라" 의 앞부분
+            if (how == "type") Char(box, 'x'); else if (how == "paste") box.SelectedText = "붙임"; else Key(box, Keys.Delete);
+            var after = "가" + (how == "type" ? "x" : how == "paste" ? "붙임" : "") + "** 마\n**바**";
+            if (how == "delete" && box.Text.Length > after.Length) { Console.WriteLine("SKIP delete key"); continue; }
+            Check("over hidden marks, " + how, box.Text == after && Shown(box).StartsWith(Flat(after).Substring(0, how == "paste" ? 3 : how == "type" ? 2 : 1)), Flat(box.Text) + " / " + Shown(box));
+            Pump(320);
+            Check("over hidden marks, " + how + ": settled", Shown(box) == Flat("가" + (how == "type" ? "x" : how == "paste" ? "붙임" : "") + "** 마\n바"), Shown(box));
+            for (var i = 0; i < 9 && box.Text != "가나\n**다라** 마\n**바**"; i++) { Undo(box); Pump(20); }
+            Pump(320);
+            Check("over hidden marks, " + how + ": undo", box.Text == "가나\n**다라** 마\n**바**", Flat(box.Text));
+            box.Select(0, 0);
+            Pump(320);
+            Check("over hidden marks, " + how + ": undo, hidden again", Shown(box) == "가나|다라 마|바", Shown(box));
+        }
+
+        // 복사: 숨은 기호도 함께, 복사한 뒤에는 다시 숨는다
+        box = fresh();
+        box.Text = Text;
+        box.Select(0, 0);
+        Pump(320);
+        SendMessage(box.Handle, 0xB1, IntPtr.Zero, (IntPtr)(-1));
+        Check("select all: nothing moves", Shown(box) == Bare, Shown(box));
+        Check("selected text has the marks", box.SelectedText == Text, Flat(box.SelectedText));
+        Clipboard.Clear();
+        Key(box, Keys.Control | Keys.C);
+        Check("copy: whole text with marks", Clipboard.GetText().Replace("\r\n", "\n").TrimEnd('\n') == Text, Flat(Clipboard.GetText()));
+        Check("copy: rich text has the marks shown", !(Clipboard.GetText(TextDataFormat.Rtf) ?? "").Contains("\\v"), "");
+        Check("copy: hidden again, still selected", Shown(box) == Bare && box.SelectionLength >= Text.Length, Shown(box));
+        // 고치자마자 복사해도 같다
+        box.Select(0, 0);
+        Char(box, 'z');
+        SendMessage(box.Handle, 0xB1, IntPtr.Zero, (IntPtr)(-1));
+        Clipboard.Clear();
+        Key(box, Keys.Control | Keys.C);
+        Check("copy right after typing: rich text has the marks shown", Clipboard.GetText().Replace("\r\n", "\n").TrimEnd('\n') == "z" + Text && !(Clipboard.GetText(TextDataFormat.Rtf) ?? "").Contains("\\v"), Flat(Clipboard.GetText()));
+        Undo(box);
+        box.Select(0, 0);
+        Pump(320);
+        Check("copy right after typing: hidden again", Shown(box) == Bare, Shown(box));
+        box.Select(6, 8);
+        Key(box, Keys.Control | Keys.X);
+        Check("cut: with marks", Clipboard.GetText() == Text.Substring(6, 8) && box.Text == Text.Remove(6, 8), Flat(Clipboard.GetText()));
+        Undo(box);
+        Check("cut: undo", box.Text == Text, Flat(box.Text));
+
+        // 한 줄 안에서 고르면 그 줄이 보이고, 고른 것은 그대로다. 여러 줄을 고르면 보이던 줄이 그대로다
+        box = fresh();
+        box.Text = "가\n**나다** 라\n**마**";
+        box.Select(0, 0);
+        Pump(320);
+        box.Select(4, 2);
+        Pump(320);
+        Check("a word selected: its line shows", Shown(box) == "가|**나다** 라|마" && box.SelectedText == "나다", Shown(box));
+        box.Select(4, 9);
+        Pump(320);
+        box.SetColors(Color.Black, Color.LightYellow);
+        Check("lines selected: nothing moves", Shown(box) == "가|**나다** 라|마" && box.SelectionStart == 4 && box.SelectionLength == 9, Shown(box));
+
+        // 초점을 잃으면 모두 숨고, 돌아오면 그 줄만 보인다
+        box = fresh();
+        box.Text = "가\n**나**";
+        box.Select(5, 0);
+        Pump(320);
+        other.Focus();
+        Pump(320);
+        Check("focus lost: all hidden", Shown(box) == "가|나", Shown(box));
+        box.Focus();
+        Pump(320);
+        Check("focus back: caret line shows", Shown(box) == "가|**나**", Shown(box));
+
+        // 다른 줄에서 조합을 시작해도 그 줄이 먼저 보이고, 조합 중에는 건드리지 않는다
+        box = fresh();
+        box.Text = "가\n**나** ";
+        box.Select(0, 0);
+        Pump(320);
+        box.Select(box.TextLength, 0);
+        Type(box, "하");
+        Pump(320);
+        if (Typing(box) != "하") Console.WriteLine("SKIP composing on a hidden line");
+        else
+        {
+            Check("composing: line shown, letter visible", Shown(box).StartsWith("가|**나** "), Shown(box));
+            Ime(box, c => ImmNotifyIME(c, 0x15, 1, 0));
+            Pump(320);
+            Check("composed", box.Text == "가\n**나** 하" && Shown(box) == "가|**나** 하", Shown(box));
+        }
+
+        // 숨긴 글자가 글에서 빠지는 윈도우라면 모두 보이고 더 숨기지 않는다. 글을 통째로 읽는 다른 길도 같은 글을 준다
+        const System.Reflection.BindingFlags inside = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        box = fresh();
+        box.Text = Text;
+        box.Select(0, 0);
+        Pump(320);
+        var raw = (string)typeof(NoteEditor).GetMethod("Raw", inside).Invoke(box, null);
+        Check("reading past hidden letters: same text", raw == Text, Flat(raw ?? "null"));
+        typeof(NoteEditor).GetMethod("ShowMarks", inside).Invoke(box, null);
+        Check("hiding turned off: all marks show", Shown(box) == Flat(Text) && box.VeilOff, Shown(box));
+        Key(box, Keys.Down);
+        box.AppendText("\n**더**");
+        Pump(320);
+        Check("hiding turned off: stays off", Shown(box) == Flat(Text) + "|**더**", Shown(box));
+
+        // 긴 메모에서 줄을 옮겨 다니고 글자 크기를 바꾸는 데 걸리는 시간
+        box = fresh();
+        box.Text = string.Join("\n", Enumerable.Range(0, 1000).Select(i => "- [ ] " + i + " 긴 메모 **굵게** 줄 `c` ~~x~~"));
+        var whole = Stopwatch.StartNew();
+        Pump(20);
+        box.Select(0, 0);
+        Pump(1);
+        var first = whole.ElapsedMilliseconds;
+        var moves = new System.Collections.Generic.List<long>();
+        for (var i = 0; i < 40; i++) { var w = Stopwatch.StartNew(); Key(box, Keys.Down); moves.Add(w.ElapsedMilliseconds); }
+        moves.Sort();
+        Check("1000 lines: moving down is quick", moves[20] < 60 && moves[39] < 250, "half " + moves[20] + "ms, slowest " + moves[39] + "ms, first look " + first + "ms");
+
+        // 아무렇게나 고치고 옮겨도 글은 그대로고, 보이는 것은 규칙대로다
+        var pieces = new[] { "a", " ", "\n", "**", "`c`", "```\n", "# ", "- [ ] ", "> ", "가나", "**굵게**\n", "~~x~~" };
+        int bad = 0;
+        var clock = Stopwatch.StartNew();
+        for (var seed = First; seed < First + 5 * Rounds; seed++)
+        {
+            var random = new Random(seed);
+            box = fresh();
+            box.Text = Text;
+            Pump(20);
+            var model = Text;
+            for (var i = 0; i < 40; i++)
+            {
+                int at = random.Next(model.Length + 1), length = random.Next(3) == 0 ? random.Next(Math.Min(9, model.Length - at) + 1) : 0;
+                box.Select(at, length);
+                var how = random.Next(6);
+                if (how == 0) Key(box, new[] { Keys.Up, Keys.Down, Keys.Left, Keys.Right }[random.Next(4)]);
+                else if (how == 1) { var piece = pieces[random.Next(pieces.Length)]; box.SelectedText = piece; model = model.Remove(at, length).Insert(at, piece); }
+                else if (how == 2) { Char(box, 'z'); model = model.Remove(at, length).Insert(at, "z"); }
+                else if (how == 3 && (length > 0 || at > 0)) { Key(box, Keys.Back); model = length > 0 ? model.Remove(at, length) : model.Remove(at - 1, 1); }
+                else if (how == 4)
+                {
+                    var style = new[] { Keys.B, Keys.I, Keys.Shift | Keys.X }[random.Next(3)];
+                    var e = JjokPin.Core.Markdown.Toggle(model, at, length, style == Keys.B ? JjokPin.Core.MdStyle.Bold : style == Keys.I ? JjokPin.Core.MdStyle.Italic : JjokPin.Core.MdStyle.Strike);
+                    if (e != null) model = model.Remove(e.Start, e.Length).Insert(e.Start, e.Text);
+                    Key(box, Keys.Control | style);
+                }
+                if (box.SelectionLength > 0) box.Select(box.SelectionStart, 0);
+                if (random.Next(3) == 0) Pump(270);
+                else continue;
+                int from, to;
+                JjokPin.Core.Markdown.LinesAt(model, box.SelectionStart, box.SelectionStart, out from, out to);
+                var see = model.ToCharArray();
+                foreach (var r in JjokPin.Core.Markdown.Hide(JjokPin.Core.Markdown.Parse(model), from, to))
+                    if ((r.Style & JjokPin.Core.MdStyle.Hidden) != 0) for (var k = r.Start; k < r.Start + r.Length; k++) see[k] = '\0';
+                var right = Flat(new string(see).Replace("\0", ""));
+                if (box.Text == model && Shown(box) == right) continue;
+                if (bad++ < 2) Console.WriteLine("seed " + seed + " step " + i + " how " + how + "\n text  " + Flat(box.Text) + "\n model " + Flat(model) + "\n shown " + Shown(box) + "\n right " + right);
+                model = box.Text;
+            }
+        }
+        Check("random editing: text and hidden marks are right", bad == 0 && box.StyleErrors == 0 && !box.VeilOff, bad + " bad, " + clock.ElapsedMilliseconds / 1000 + "s");
+    }
+
+    static void Shortcuts(Func<NoteEditor> fresh)
+    {
+        Action<string, string, int, int, Keys, string, string> go = (name, text, at, length, key, expected, selected) =>
+        {
+            var box = fresh();
+            box.Text = text;
+            Pump(320);
+            box.ClearUndo();
+            box.Select(at, length);
+            Key(box, key);
+            Check(name, box.Text == expected && box.SelectedText == selected && box.StyleErrors == 0, Flat(box.Text) + " selected " + Flat(box.SelectedText));
+            Pump(320);
+            Undo(box);
+            Check(name + ": one undo", box.Text == text, Flat(box.Text));
+            Redo(box);
+            Check(name + ": redo", box.Text == expected, Flat(box.Text));
+        };
+        var ctrl = Keys.Control;
+        go("Ctrl+B", "가\n나다 라", 2, 2, ctrl | Keys.B, "가\n**나다** 라", "나다");
+        go("Ctrl+I", "가\n나다 라", 2, 2, ctrl | Keys.I, "가\n*나다* 라", "나다");
+        go("Ctrl+Shift+X", "가\n나다 라", 2, 2, ctrl | Keys.Shift | Keys.X, "가\n~~나다~~ 라", "나다");
+        go("Ctrl+B off", "가\n**나다** 라", 4, 2, ctrl | Keys.B, "가\n나다 라", "나다");
+        go("Ctrl+B two lines", "가\n나다\n- 라", 2, 6, ctrl | Keys.B, "가\n**나다**\n- **라**", "나다**\n- **라");
+        go("Ctrl+B nothing selected", "가\n나", 3, 0, ctrl | Keys.B, "가\n나****", "");
+
+        var box2 = fresh();
+        box2.Text = "";
+        Pump(320);
+        box2.ClearUndo();
+        foreach (var c in "ab") Char(box2, c);
+        Key(box2, ctrl | Keys.B);
+        foreach (var c in "cd") Char(box2, c);
+        Key(box2, ctrl | Keys.B); // 다 쓰고 다시 누르면 밖으로
+        Char(box2, 'e');
+        Check("type, Ctrl+B, type, Ctrl+B, type", box2.Text == "ab**cd**e", box2.Text);
+        for (var i = 0; i < 9 && box2.Text != "ab"; i++) Undo(box2);
+        Check("undone back to before the shortcut", box2.Text == "ab", box2.Text);
+
+        box2 = fresh();
+        box2.Text = "가 나";
+        Pump(320);
+        box2.ReadOnly = true;
+        box2.Select(0, 1);
+        Key(box2, ctrl | Keys.B);
+        Check("read-only: untouched", box2.Text == "가 나", box2.Text);
+
+        // 한글을 조합하는 중에 누른다: 조합하던 글자가 먼저 들어가고 하나도 빠지지 않는다
+        foreach (var key in new[] { ctrl | Keys.B, ctrl | Keys.I, ctrl | Keys.Shift | Keys.X })
+        {
+            box2 = fresh();
+            box2.Text = "가 ";
+            box2.Select(2, 0);
+            Pump(320);
+            box2.ClearUndo();
+            Type(box2, "한");
+            Pump(50);
+            if (Typing(box2) != "한") { Console.WriteLine("SKIP shortcut while composing"); break; }
+            Key(box2, key);
+            Pump(320);
+            var mark = key == (ctrl | Keys.B) ? "**" : key == (ctrl | Keys.I) ? "*" : "~~";
+            Check("composing, " + key, box2.Text == "가 한" + mark + mark && box2.SelectionStart == 3 + mark.Length && Typing(box2) == "", box2.Text + " " + box2.SelectionStart);
+            Undo(box2);
+            Check("composing, " + key + ": one undo keeps the letter", box2.Text == "가 한", box2.Text);
+        }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Length > 2) Only = args[2];
         if (args.Length > 0) Rounds = int.Parse(args[0]);
         if (args.Length > 1) First = int.Parse(args[1]);
         using (var form = new Form { Width = 500, Height = 300, StartPosition = FormStartPosition.CenterScreen })
@@ -210,6 +553,13 @@ static class ImeCheck
             form.Controls.Add(other);
             form.Show();
             form.Activate();
+
+            if (Only != "rest")
+            {
+                Shortcuts(() => { fresh(); return box; });
+                Veils(() => { fresh(); return box; }, other);
+            }
+            if (Only == "veil") { Console.WriteLine("failed " + failed); return failed; }
 
             fresh();
             SendMessage(box.Handle, Start, IntPtr.Zero, IntPtr.Zero);

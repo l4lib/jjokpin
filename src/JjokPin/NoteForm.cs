@@ -27,6 +27,8 @@ namespace JjokPin
         readonly ContextMenuStrip menu = new ContextMenuStrip(), edit = new ContextMenuStrip();
         readonly ToolTip tips = new ToolTip();
         readonly Timer saveTimer = new Timer { Interval = 1000 };
+        readonly Timer zooming = new Timer { Interval = 1500 }; // 글자 크기를 바꾼 뒤 좁은 메모에서도 잠깐 보인다
+        string heading = ""; // 위쪽 바의 제목
         bool ready, discarded, dirty, swapping;
         Font font;
 
@@ -59,19 +61,18 @@ namespace JjokPin
                 return b;
             }
             pin = AddButton(Glyph.Pin, "항상 위에 고정", () => SetTopMost(!Note.Meta.TopMost));
-            more = AddButton(Glyph.More, "메뉴 (F10): 새 메모, 고정, 색, 투명도, 글자 크기, 삭제", () => { FocusContent(); ShowMenu(); }); // 메뉴를 띄운 뒤에 초점을 옮기면 메모 창이 메뉴를 가린다
+            more = AddButton(Glyph.More, "메뉴 (F10): 새 메모, 제목, 고정, 색, 투명도, 글자 크기, 삭제", () => { FocusContent(); ShowMenu(); }); // 메뉴를 띄운 뒤에 초점을 옮기면 메모 창이 메뉴를 가린다
             close = AddButton(Glyph.Close, "숨기기 (삭제하지 않음)", HideNote);
             header.Resize += (s, e) => PlaceButtons();
             header.Paint += (s, e) =>
             {
                 var left = Px(16);
-                // 좁은 메모에서는 "쪽핀 ·…" 처럼 잘리지 않게 짧은 말로 바꾼다
-                var percent = Math.Round(Note.Meta.Opacity * 100) + "%";
+                // 좁은 메모에서는 "읽기 전용 파일이…" 처럼 잘리지 않게 짧은 말로 바꾼다
                 var captions = Note.ReadOnly ? new[] { "글자 형식을 몰라 고칠 수 없음", "읽기 전용" }
-                    : Note.Unwritable ? new[] { "읽기 전용 파일이라 저장 안 됨", "저장 안 됨" } : new[] { "쪽핀 · " + percent, percent };
+                    : Note.Unwritable ? new[] { "읽기 전용 파일이라 저장 안 됨", "저장 안 됨" } : null;
                 Func<string, int> wide = text => TextRenderer.MeasureText(e.Graphics, text, headerFont, Size.Empty, TextFormatFlags.NoPadding).Width;
                 // 점 때문에 짧은 알림도 못 들어가면 알림이 먼저다
-                var crowded = (Note.ReadOnly || Note.Unwritable) && wide(captions[1]) > pin.Left - left - Px(15);
+                var crowded = captions != null && wide(captions[1]) > pin.Left - left - Px(15);
                 if (header.Tag is Color dot && !crowded) // 어두운 테마: 바탕이 같으므로 작은 점으로 메모 색을 알린다
                 {
                     e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -80,8 +81,19 @@ namespace JjokPin
                     using (var edge = new Pen(Theme.Rgb(0x1E2A44), Px(1))) e.Graphics.DrawEllipse(edge, circle);
                     left += Px(15);
                 }
-                const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+                const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
                 var room = new Rectangle(left, 0, Math.Max(0, pin.Left - left), header.Height - 1);
+                if (captions == null)
+                {
+                    // 제목 · 글자 크기. 좁아서 제목이 거의 안 남으면 제목만 두고, 글자 크기는 바꿀 때 잠깐 보인다
+                    var zoom = NoteMeta.Zoom(Note.Meta.FontSize, app.NormalFont) + "%";
+                    int full = wide(heading), tail = wide(" · " + zoom), shown = Math.Min(full, room.Width - tail);
+                    var both = shown >= Math.Min(full, Px(40));
+                    var name = both ? heading : zooming.Enabled ? zoom : heading;
+                    TextRenderer.DrawText(e.Graphics, name, headerFont, new Rectangle(room.X, 0, both ? shown : room.Width, room.Height), pin.Soft, flags);
+                    if (both) TextRenderer.DrawText(e.Graphics, " · " + zoom, headerFont, new Rectangle(room.X + shown, 0, tail, room.Height), pin.Soft, flags & ~TextFormatFlags.EndEllipsis);
+                    return;
+                }
                 foreach (var caption in captions)
                 {
                     if (wide(caption) > room.Width) continue;
@@ -114,6 +126,7 @@ namespace JjokPin
             ShowContent();
 
             saveTimer.Tick += (s, e) => Save();
+            zooming.Tick += (s, e) => { zooming.Stop(); header.Invalidate(); };
             box.TextChanged += (s, e) =>
             {
                 sinceUse.Restart();
@@ -186,7 +199,11 @@ namespace JjokPin
         // 테두리가 없으므로 끌어 옮기기(위쪽 바)와 크기 바꾸기(가장자리)를 직접 알려 준다
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == 0xA3) return; // 위쪽 바를 두 번 눌러도 최대화하지 않는다
+            if (m.Msg == 0xA3) // 위쪽 바를 두 번 누르면 최대화하지 않고 제목을 바꾼다
+            {
+                if ((int)m.WParam == 2) BeginInvoke((Action)(() => app.AskTitle(this))); // HTCAPTION
+                return;
+            }
             if (m.Msg == 0xA4) return; // 위쪽 바 오른쪽 단추: 창 시스템 메뉴 대신 색 견본
             if (m.Msg == 0xA5) { BeginInvoke((Action)ShowPalette); return; }
             base.WndProc(ref m);
@@ -312,6 +329,15 @@ namespace JjokPin
             Touch();
         }
 
+        /// <summary>따로 정한 제목. 비우면 첫 줄로 돌아간다.</summary>
+        public void SetTitle(string title)
+        {
+            if (app.Shut(Note)) return;
+            Note.Title = NoteMeta.CleanTitle(title);
+            UpdateTitle();
+            Touch();
+        }
+
         void FocusContent()
         {
             if (app.Shut(Note)) locked.Focus(); else box.Focus();
@@ -320,6 +346,10 @@ namespace JjokPin
         public void UpdateTitle()
         {
             Text = NoteList.WindowTitle(Note, app.Reveal);
+            var now = NoteList.Heading(Note, app.Shut(Note));
+            if (now == heading) return;
+            heading = now;
+            header.Invalidate();
         }
 
         public void ApplyLook()
@@ -359,9 +389,11 @@ namespace JjokPin
 
         void SetTopMost(bool on) { Note.Meta.TopMost = on; ApplyLook(); Touch(); }
 
-        void SetFont(float size)
+        void StepFont(int by)
         {
-            Note.Meta.FontSize = Math.Max(NoteMeta.MinFont, Math.Min(NoteMeta.MaxFont, size));
+            Note.Meta.FontSize = NoteMeta.StepFont(Note.Meta.FontSize, by, app.NormalFont);
+            zooming.Stop();
+            zooming.Start();
             ApplyLook();
             Touch();
         }
@@ -370,7 +402,7 @@ namespace JjokPin
         {
             if ((ModifierKeys & Keys.Control) == 0 || e.Delta == 0) return;
             ((HandledMouseEventArgs)e).Handled = true;
-            SetFont(Note.Meta.FontSize + Math.Sign(e.Delta));
+            StepFont(Math.Sign(e.Delta));
         }
 
         void BuildMenu()
@@ -412,6 +444,7 @@ namespace JjokPin
             var protect = Menus.Item("이 메모 잠그기…", (s, e) => BeginInvoke((Action)(() => app.LockNote(this))));
             var unlock = Menus.Item("잠금 풀기…", (s, e) => BeginInvoke((Action)(() => app.UnlockNote(this))));
             var relock = Menus.Item("지금 잠그기", (s, e) => BeginInvoke((Action)(() => { if (app.Vault.Mode == LockMode.All) app.LockNow(); else SealNote(); })));
+            var title = Menus.Item("제목 바꾸기…", (s, e) => BeginInvoke((Action)(() => app.AskTitle(this))));
             var alias = Menus.Item("별명…", (s, e) => BeginInvoke((Action)(() => app.AskAlias(this))));
             var unprotect = Menus.Item("잠금 없애기…", (s, e) => BeginInvoke((Action)(() => app.UnprotectNote(this))));
             showLockItems = () =>
@@ -420,6 +453,7 @@ namespace JjokPin
                 unlock.Available = app.Shut(Note);
                 relock.Available = Note.Encrypted && !Note.Sealed;
                 alias.Available = Note.Encrypted;
+                title.Available = !app.Shut(Note);
                 unprotect.Available = Note.Encrypted && !Note.Sealed && app.Vault.Mode != LockMode.All;
             };
             var delete = Menus.Item("삭제", (s, e) =>
@@ -431,10 +465,10 @@ namespace JjokPin
 
             menu.Items.AddRange(new ToolStripItem[]
             {
-                Menus.Item("새 메모", (s, e) => app.NewNote()), new ToolStripSeparator(),
+                Menus.Item("새 메모", (s, e) => app.NewNote()), title, new ToolStripSeparator(),
                 colors, opacity, new ToolStripSeparator(),
-                Menus.Item("글자 크게 (Ctrl+휠)", (s, e) => SetFont(Note.Meta.FontSize + 1)),
-                Menus.Item("글자 작게", (s, e) => SetFont(Note.Meta.FontSize - 1)),
+                Menus.Item("글자 크게 (Ctrl+휠)", (s, e) => StepFont(1)),
+                Menus.Item("글자 작게", (s, e) => StepFont(-1)),
                 top, new ToolStripSeparator(),
                 protect, unlock, relock, alias, unprotect, new ToolStripSeparator(), delete,
             });
@@ -514,6 +548,7 @@ namespace JjokPin
         {
             discarded = true;
             saveTimer.Dispose();
+            zooming.Dispose();
             menu.Dispose();
             palette.Dispose();
             edit.Dispose(); // 남겨 두면 Menus 의 목록이 이 메뉴를, 메뉴가 지운 메모의 창을 계속 붙잡는다

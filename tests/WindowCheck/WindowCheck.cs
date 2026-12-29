@@ -85,6 +85,102 @@ static class WindowCheck
         Check("big note: resized by hand, the new size is kept", back() == shown.Width / 2 + "x" + shown.Height / 2, back());
     }
 
+    // ── 제목과 글자 확대율 ──
+
+    static System.Drawing.Bitmap Header(NoteForm form)
+    {
+        var header = Field<Control>(form, "header");
+        var shot = new System.Drawing.Bitmap(header.Width, header.Height);
+        header.DrawToBitmap(shot, new System.Drawing.Rectangle(0, 0, shot.Width, shot.Height));
+        return shot;
+    }
+
+    static bool Same(System.Drawing.Bitmap a, System.Drawing.Bitmap b)
+    {
+        for (var x = 0; x < a.Width; x++) for (var y = 0; y < a.Height; y++) if (a.GetPixel(x, y) != b.GetPixel(x, y)) return false;
+        return true;
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    static void Titles(TrayApp app, NoteStore store, string dir)
+    {
+        app.NewNote();
+        Pump(100);
+        var form = Forms(app).Last();
+        var box = Field<NoteEditor>(form, "box");
+        Func<string> heading = () => Field<string>(form, "heading");
+        Func<string> saved = () => string.Concat(Directory.GetFiles(Path.Combine(dir, "notes")).Select(f => File.ReadAllText(f)));
+        Check("empty note: new-note title", heading() == "새 메모" && form.Text == "새 메모", heading());
+        box.Text = "# **장보기** 목록\n우유";
+        Pump(50);
+        Check("first line without marks", heading() == "장보기 목록" && form.Text == "장보기 목록", heading());
+
+        // 위쪽 바를 두 번 누르면 묻는 창이 뜬다
+        Func<string, DialogResult, string> ask = (type, result) =>
+        {
+            string shown = null;
+            var wait = new System.Windows.Forms.Timer { Interval = 100 };
+            wait.Tick += (s, e) =>
+            {
+                var prompt = Application.OpenForms.OfType<PromptForm>().FirstOrDefault();
+                if (prompt == null) return;
+                wait.Stop();
+                shown = prompt.Value;
+                prompt.Value = type;
+                prompt.DialogResult = result;
+            };
+            wait.Start();
+            SendMessage(form.Handle, 0xA3, (IntPtr)2, IntPtr.Zero);
+            Pump(900);
+            wait.Dispose();
+            return shown;
+        };
+        Check("double click asks for a title", ask("  내\t제목 ", DialogResult.OK) == "" && heading() == "내 제목" && form.Text == "내 제목", heading());
+        Check("cancel changes nothing", ask("딴것", DialogResult.Cancel) == "내 제목" && heading() == "내 제목", heading());
+        box.AppendText("\n더");
+        form.Save();
+        Check("own title stays while typing, and is saved", heading() == "내 제목" && store.LoadAll().Single(n => n.Id == form.Note.Id).Title == "내 제목", heading());
+        ask("", DialogResult.OK);
+        Check("emptied: back to the first line", heading() == "장보기 목록", heading());
+        ask("숨길제목", DialogResult.OK);
+
+        // 글자 확대율: 휠로 바꾸면 위쪽 바가 바로 바뀌고, 투명도는 위쪽 바에 나오지 않는다
+        var normal = form.Note.Meta.FontSize;
+        var before = Header(form);
+        typeof(NoteForm).GetMethod("StepFont", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(form, new object[] { 1 });
+        Check("bigger letters: the bar changes at once", !Same(before, Header(form)) && NoteMeta.Zoom(form.Note.Meta.FontSize, app.NormalFont) == 108, NoteMeta.Zoom(form.Note.Meta.FontSize, app.NormalFont) + "%");
+        typeof(NoteForm).GetMethod("StepFont", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(form, new object[] { -1 });
+        Check("back to 100%", form.Note.Meta.FontSize == normal && Same(before, Header(form)));
+        form.Note.Meta.Opacity = 0.6;
+        form.ApplyLook();
+        Check("opacity is not in the bar", Same(before, Header(form)));
+        form.Note.Meta.Opacity = 1;
+        form.ApplyLook();
+
+        // 잠그기: 위쪽 바, 창 이름, 목록, 파일 어디에도 제목이 없다
+        form.Save();
+        var keys = app.Vault.Create("시험용 암호", LockMode.Selected);
+        app.Vault.Lock(form.Note, keys);
+        form.ShowContent();
+        Check("locked and open: bar shows it, window name does not", heading() == "숨길제목" && form.Text == "잠긴 메모", heading() + " / " + form.Text);
+        // 제목을 바꾸는 창을 띄워 둔 채 잠긴다
+        var closed = false;
+        var auto = new System.Windows.Forms.Timer { Interval = 300 };
+        auto.Tick += (s, e) => { if (!Application.OpenForms.OfType<PromptForm>().Any()) return; auto.Stop(); app.LockNow(); closed = true; };
+        auto.Start();
+        SendMessage(form.Handle, 0xA3, (IntPtr)2, IntPtr.Zero);
+        Pump(1500);
+        Check("locking closes the title window", closed && !Application.OpenForms.OfType<PromptForm>().Any());
+        Check("locked: title is nowhere", form.Note.Sealed && form.Note.Title == null && heading() == "잠긴 메모" && form.Text == "잠긴 메모" && NoteList.Title(form.Note, app.Reveal) == "잠긴 메모" && !saved().Contains("숨길제목") && !saved().Contains("장보기"), heading() + " / " + form.Text);
+        SendMessage(form.Handle, 0xA3, (IntPtr)2, IntPtr.Zero);
+        Pump(300);
+        Check("locked: double click does not ask", !Application.OpenForms.OfType<PromptForm>().Any());
+        app.Vault.Open(form.Note, keys);
+        form.ShowContent();
+        Check("opened again: title is back", heading() == "숨길제목" && box.Text.StartsWith("# **장보기**"), heading());
+    }
+
     [STAThread]
     static int Main()
     {
@@ -116,6 +212,7 @@ static class WindowCheck
             Check("cut .json kept aside", File.Exists(Path.Combine(dir, "notes", "a.json.broken1")));
 
             Arrows(form);
+            Titles(app, store, dir);
 
             var gone = Enumerable.Range(0, 30).Select(i => MakeAndDelete(app)).ToList();
             for (var i = 0; i < 3; i++) { Pump(50); GC.Collect(); GC.WaitForPendingFinalizers(); }

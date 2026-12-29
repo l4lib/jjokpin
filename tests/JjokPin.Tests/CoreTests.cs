@@ -772,7 +772,7 @@ public class ThemeTests
         var text = "\r\n 장보기 \r\n• 우유\r\n\r\n사과";
         Xunit.Assert.Equal("장보기", JjokPin.Core.NoteList.Title(text));
         Xunit.Assert.Equal("우유 · 사과", JjokPin.Core.NoteList.Preview(text));
-        Xunit.Assert.Equal("빈 메모", JjokPin.Core.NoteList.Title("  \r\n"));
+        Xunit.Assert.Equal("새 메모", JjokPin.Core.NoteList.Title("  \r\n"));
         Xunit.Assert.True(JjokPin.Core.NoteList.Matches("Milk and 우유", "milk"));
         Xunit.Assert.False(JjokPin.Core.NoteList.Matches("우유", "빵"));
         var now = new System.DateTime(2026, 12, 16, 12, 0, 0);

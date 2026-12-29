@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using JjokPin.Core;
 using Xunit;
@@ -7,7 +8,7 @@ public sealed class MarkdownTests
     // 꾸밈이 붙은 글자만 모아 "글자:꾸밈" 목록으로 본다(마크다운이 없는 첫 줄의 Title 은 뺀다)
     static string[] Look(string text) =>
         Markdown.Parse(text).Where(r => (r.Style & ~MdStyle.Title) != MdStyle.None || r.Heading > 0)
-            .Select(r => text.Substring(r.Start, r.Length) + ":" + (r.Style & ~MdStyle.Title) + (r.Heading > 0 ? "/H" + r.Heading : "")).ToArray();
+            .Select(r => text.Substring(r.Start, r.Length) + ":" + (r.Style & ~(MdStyle.Title | MdStyle.Veil)) + (r.Heading > 0 ? "/H" + r.Heading : "")).ToArray();
 
     [Fact]
     public void PlainText_hasNoRunsBesideTitle()
@@ -304,5 +305,151 @@ public sealed class MarkdownTests
         var text = "t\n> - [ ] a";
         var box = text.IndexOf("[ ]");
         Assert.Equal(box, Markdown.CheckboxAt(text, box + 1));
+    }
+
+    // ── 기호 숨기기 ──
+
+    // 숨은 글자를 뺀 글. caret 이 음수면 초점이 없는 메모
+    static string Shown(string text, int caret, int length = 0)
+    {
+        int from = -1, to = -1;
+        if (caret >= 0) Markdown.LinesAt(text, caret, caret + length, out from, out to);
+        var seen = text.ToCharArray();
+        foreach (var r in Markdown.Hide(Markdown.Parse(text), from, to))
+            if ((r.Style & MdStyle.Hidden) != 0) for (var i = r.Start; i < r.Start + r.Length; i++) seen[i] = '\0';
+        return new string(seen).Replace("\0", "");
+    }
+
+    [Fact]
+    public void Hide_showsMarksOnlyOnTheCaretLine()
+    {
+        const string text = "# 제목\n**굵게** `코드` ~~줄~~\n- [ ] *할 일*\n1. 하나\n> 인용\n```\n**코드**\n```";
+        const string bare = "제목\n굵게 코드 줄\n- [ ] 할 일\n1. 하나\n인용\n\n**코드**\n";
+        Assert.Equal(bare, Shown(text, -1));
+        Assert.Equal("# " + bare, Shown(text, 0));
+        Assert.Equal("# " + bare, Shown(text, 4)); // 줄 끝
+        Assert.Equal(bare.Replace("굵게 코드 줄", "**굵게** `코드` ~~줄~~"), Shown(text, 5)); // 다음 줄 처음
+        Assert.Equal(bare.Replace("- [ ] 할 일", "- [ ] *할 일*"), Shown(text, text.IndexOf("할")));
+        Assert.Equal("# " + bare.Replace("굵게 코드 줄", "**굵게** `코드` ~~줄~~"), Shown(text, 2, 6)); // 고른 줄은 모두 보인다
+    }
+
+    [Fact]
+    public void LinesAt_edges()
+    {
+        int from, to;
+        Markdown.LinesAt("", 0, 0, out from, out to); Assert.Equal((0, 0), (from, to));
+        Markdown.LinesAt("a\n", 2, 2, out from, out to); Assert.Equal((2, 2), (from, to));
+        Markdown.LinesAt("a\nbb\nc", 99, 120, out from, out to); Assert.Equal((5, 6), (from, to));
+    }
+
+    // ── 글 꾸미기 단축키 ──
+
+    // [ ] 는 고른 곳, | 는 커서
+    static string Press(string shown, MdStyle style)
+    {
+        int start = shown.IndexOf('⟦'), length = 0;
+        if (start >= 0) { shown = shown.Remove(start, 1); var end = shown.IndexOf('⟧'); shown = shown.Remove(end, 1); length = end - start; }
+        else { start = shown.IndexOf('|'); shown = shown.Remove(start, 1); }
+        var e = Markdown.Toggle(shown, start, length, style);
+        if (e == null) return null;
+        var now = shown.Substring(0, e.Start) + e.Text + shown.Substring(e.Start + e.Length);
+        return e.SelectLength == 0 ? now.Insert(e.SelectStart, "|") : now.Insert(e.SelectStart + e.SelectLength, "⟧").Insert(e.SelectStart, "⟦");
+    }
+
+    [Theory]
+    [InlineData("가 ⟦나다⟧ 라", MdStyle.Bold, "가 **⟦나다⟧** 라")]
+    [InlineData("가 ⟦나다⟧ 라", MdStyle.Italic, "가 *⟦나다⟧* 라")]
+    [InlineData("가 ⟦나다⟧ 라", MdStyle.Strike, "가 ~~⟦나다⟧~~ 라")]
+    [InlineData("**⟦나다⟧**", MdStyle.Italic, "***⟦나다⟧***")]
+    [InlineData("⟦**나다**⟧", MdStyle.Bold, "⟦나다⟧")] // 기호까지 골랐다
+    [InlineData("***⟦나다⟧***", MdStyle.Bold, "*⟦나다⟧*")]
+    [InlineData("***⟦나다⟧***", MdStyle.Italic, "**⟦나다⟧**")]
+    [InlineData("⟦가 **나** 다⟧", MdStyle.Bold, "**⟦가 나 다⟧**")]
+    [InlineData("⟦가 **나⟧ 다**", MdStyle.Italic, "_⟦가 **나 다**⟧_")] // 한쪽 기호만 걸치면 짝 전체로
+    [InlineData("가⟦ 나 ⟧다", MdStyle.Bold, "가 **⟦나⟧** 다")] // 빈칸은 감싸지 않는다
+    [InlineData("- [ ] ⟦할 일⟧", MdStyle.Bold, "- [ ] **⟦할 일⟧**")]
+    [InlineData("⟦- [ ] 할 일⟧", MdStyle.Bold, "- [ ] **⟦할 일⟧**")] // 목록 기호는 밖에 둔다
+    [InlineData("⟦# 제목⟧", MdStyle.Italic, "# *⟦제목⟧*")]
+    [InlineData("⟦가\n\n- 나\n⟧다", MdStyle.Strike, "~~⟦가~~\n\n- ~~나⟧~~\n다")]
+    [InlineData("~~⟦가~~\n\n- ~~나⟧~~\n다", MdStyle.Strike, "⟦가\n\n- 나⟧\n다")]
+    [InlineData("**⟦가**\n나⟧", MdStyle.Bold, "**⟦가**\n**나⟧**")] // 하나라도 안 씌워졌으면 씌운다
+    [InlineData("`⟦코드⟧`", MdStyle.Bold, "**⟦`코드`⟧**")]
+    [InlineData("⟦가 *나*⟧", MdStyle.Bold, "__⟦가 *나*⟧__")] // **가 *나*** 는 다르게 읽힌다
+    [InlineData("가|나", MdStyle.Bold, "가**|**나")]
+    [InlineData("|", MdStyle.Strike, "~~|~~")]
+    [InlineData("**|**", MdStyle.Bold, "|")]
+    [InlineData("**|**", MdStyle.Italic, "***|***")]
+    [InlineData("***|***", MdStyle.Bold, "*|*")]
+    [InlineData("***|***", MdStyle.Italic, "**|**")]
+    [InlineData("*|*", MdStyle.Bold, "***|***")]
+    [InlineData("**가나|** 다", MdStyle.Bold, "**가나**| 다")] // 다 쓰고 다시 누르면 밖으로
+    [InlineData("**가|나** 다", MdStyle.Bold, "가|나 다")]
+    [InlineData("|- 가", MdStyle.Bold, null)]
+    [InlineData("```\n⟦가⟧\n```", MdStyle.Bold, null)]
+    [InlineData("```\n가|\n```", MdStyle.Bold, null)]
+    [InlineData("가⟦\n⟧나", MdStyle.Bold, null)]
+    public void Toggle_cases(string from, MdStyle style, string expected) => Assert.Equal(expected, Press(from, style));
+
+    // 아무 데나 골라 눌러도 기호 말고는 한 글자도 바뀌지 않고, 두 번 누르면 꾸밈이 처음처럼 없거나 있다
+    [Fact]
+    public void Toggle_random_neverLosesText()
+    {
+        var pieces = new[] { "a", "b ", " ", "\n", "**", "*", "~~", "`c`", "# ", "- [ ] ", "> ", "가나", "**굵게**", "_i_", "```\n", "***x***" };
+        Func<string, string> bare = t => System.Text.RegularExpressions.Regex.Replace(t, "[*_~]", "");
+        int done = 0, on = 0;
+        for (var seed = 0; seed < 20000; seed++)
+        {
+            var random = new System.Random(seed);
+            var text = string.Concat(Enumerable.Range(0, random.Next(1, 14)).Select(i => pieces[random.Next(pieces.Length)]));
+            var start = random.Next(text.Length + 1);
+            var length = random.Next(4) == 0 ? 0 : random.Next(text.Length - start + 1);
+            var style = new[] { MdStyle.Bold, MdStyle.Italic, MdStyle.Strike }[random.Next(3)];
+            var e = Markdown.Toggle(text, start, length, style);
+            if (e == null) continue;
+            done++;
+            var now = text.Substring(0, e.Start) + e.Text + text.Substring(e.Start + e.Length);
+            Assert.Equal(bare(text), bare(now));
+            Assert.InRange(e.SelectStart, 0, now.Length);
+            Assert.InRange(e.SelectStart + e.SelectLength, e.SelectStart, now.Length);
+            if (length > 0 && e.SelectLength > 0) on++;
+        }
+        Assert.True(done > 15000 && on > 8000, done + " " + on);
+    }
+
+    // 짝이 맞은 글에서는 고른 글 전체가 꾸며지거나 전체가 벗겨지고, 다시 누르면 뒤집힌다. 다른 꾸밈은 그대로다
+    [Fact]
+    public void Toggle_random_flipsTheWholeSelection()
+    {
+        var pieces = new[] { "a", "b ", "가나", " **굵게** ", " *기울임* ", " ~~줄~~ ", " `코드` ", " ***둘*** ", "\n", "\n- ", "\n# " };
+        var looks = new[] { MdStyle.Bold, MdStyle.Italic, MdStyle.Strike };
+        int done = 0;
+        for (var seed = 0; seed < 20000; seed++)
+        {
+            var random = new System.Random(seed);
+            var text = string.Concat(Enumerable.Range(0, random.Next(1, 9)).Select(i => pieces[random.Next(pieces.Length)]));
+            var start = random.Next(text.Length);
+            var length = random.Next(1, text.Length - start + 1);
+            var style = looks[random.Next(3)];
+            // 고른 글의 글자마다 꾸밈(기호와 빈칸은 뺀다). 제목 줄은 늘 굵으므로 굵게는 보지 않는다
+            Func<string, int, int, MdStyle[]> letters = (t, s, n) =>
+            {
+                var by = new MdStyle[t.Length];
+                foreach (var r in Markdown.Parse(t)) for (var i = r.Start; i < r.Start + r.Length; i++) by[i] = r.Heading > 0 ? r.Style & ~MdStyle.Bold : r.Style;
+                return Enumerable.Range(s, n).Where(i => (by[i] & MdStyle.Marker) == 0 && char.IsLetter(t[i])).Select(i => by[i] & (MdStyle.Bold | MdStyle.Italic | MdStyle.Strike)).ToArray();
+            };
+            var e = Markdown.Toggle(text, start, length, style);
+            if (e == null || text.Contains("# ") && style == MdStyle.Bold) continue;
+            var one = text.Substring(0, e.Start) + e.Text + text.Substring(e.Start + e.Length);
+            var first = letters(one, e.SelectStart, e.SelectLength);
+            var again = Markdown.Toggle(one, e.SelectStart, e.SelectLength, style);
+            Assert.NotNull(again);
+            var two = one.Substring(0, again.Start) + again.Text + one.Substring(again.Start + again.Length);
+            var second = letters(two, again.SelectStart, again.SelectLength);
+            var note = seed + "\n" + text + "\n" + start + "," + length + " " + style + "\n" + one + "\n" + two;
+            Assert.True(first.All(l => (l & style) != 0) || first.All(l => (l & style) == 0), note);
+            Assert.True(first.Length == second.Length && first.Zip(second, (x, y) => (x ^ y) == style).All(x => x), note);
+            done++;
+        }
+        Assert.True(done > 10000, done + "");
     }
 }

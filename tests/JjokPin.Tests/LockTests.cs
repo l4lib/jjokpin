@@ -16,7 +16,11 @@ public sealed class LockTests : IDisposable
     readonly List<string> roots = new List<string>();
     string root;
 
-    public LockTests() { root = NewRoot(); }
+    public LockTests()
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance); // 이 시험만 골라 돌려도 옛 한글 형식을 읽게
+        root = NewRoot();
+    }
     public void Dispose() { foreach (var r in roots) if (Directory.Exists(r)) Directory.Delete(r, true); }
 
     string NewRoot()

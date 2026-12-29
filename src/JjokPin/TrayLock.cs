@@ -71,6 +71,7 @@ namespace JjokPin
             session.LockNow();
             foreach (var f in forms) f.UpdateTitle();
             RefreshList();
+            CloseTitle();
             // 메모 제목이 보이는 창도 닫는다(취소한 것이 된다)
             Application.OpenForms.OfType<KeepForm>().FirstOrDefault()?.Close();
         }
@@ -86,6 +87,7 @@ namespace JjokPin
             }
             foreach (var f in forms.ToArray())
                 if (f.Note.Encrypted && !f.Note.Sealed && f.Idle >= limit) f.SealNote();
+            CloseTitle();
         }
 
         void RefreshList() { if (list != null && !list.IsDisposed && list.Visible) list.Reload(); }
@@ -211,6 +213,30 @@ namespace JjokPin
             using (var dialog = new PromptForm("별명", "잠긴 메모를 구별하는 이름입니다. 비우면 ‘잠긴 메모’로 보입니다.\n별명은 암호화되지 않으니 비밀을 적지 마세요.", new[] { "별명" }, false, null, "확인", v => null) { Icon = AppIcon, Value = form.Note.Meta.Alias ?? "" })
                 if (dialog.ShowDialog() == DialogResult.OK) { form.SetAlias(dialog.Value); RefreshList(); }
         }
+
+        PromptForm titling; // 제목을 바꾸는 창과 그 메모
+        Note titled;
+
+        /// <summary>따로 제목을 정한다. 비우면 첫 줄이 제목이다.</summary>
+        public void AskTitle(NoteForm form)
+        {
+            PromptForm open;
+            if (Shut(form.Note) || Prompting(out open)) return;
+            var hide = HideLocked && form.Note.Encrypted;
+            using (var dialog = new PromptForm("제목 바꾸기", "비우면 메모의 첫 줄을 제목으로 씁니다." + (form.Note.Encrypted ? "\n제목도 글과 함께 암호화합니다." : ""),
+                new[] { "제목" }, false, null, "확인", v => null, NoteMeta.MaxTitle) { Icon = AppIcon, Value = form.Note.Title ?? "" })
+            {
+                dialog.HandleCreated += (s, e) => Desktop.HideFromCapture(dialog, hide);
+                Desktop.HideFromCapture(dialog, hide);
+                titling = dialog;
+                titled = form.Note;
+                try { if (dialog.ShowDialog() == DialogResult.OK && !Shut(form.Note)) { form.SetTitle(dialog.Value); RefreshList(); } }
+                finally { titling = null; titled = null; }
+            }
+        }
+
+        // 메모가 잠기면 제목이 보이는 창도 닫는다(취소한 것이 된다)
+        void CloseTitle() { if (titling != null && Shut(titled)) titling.Close(); }
 
         // ── 방식 바꾸기 ──
 

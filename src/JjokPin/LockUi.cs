@@ -162,7 +162,7 @@ namespace JjokPin
         }
     }
 
-    /// <summary>칸 몇 개를 받는 작은 창(암호, 별명). 맞지 않으면 닫지 않고 이유를 보여 준다.</summary>
+    /// <summary>칸 몇 개를 받는 작은 창(암호, 별명, 제목). 맞지 않으면 닫지 않고 이유를 보여 준다.</summary>
     sealed class PromptForm : CardForm
     {
         const int Wide = 440;
@@ -174,7 +174,7 @@ namespace JjokPin
         static int Tall(string message, int fields, bool check) => 74 + message.Split('\n').Length * 19 + 14 + fields * 74 + (check ? 34 : 0) + 56 + 62;
 
         /// <param name="submit">칸에 적힌 값을 받아 문제가 있으면 이유를, 없으면 null 을 준다.</param>
-        public PromptForm(string title, string message, string[] fields, bool secret, string check, string okText, Func<string[], string> submit)
+        public PromptForm(string title, string message, string[] fields, bool secret, string check, string okText, Func<string[], string> submit, int max = NoteMeta.MaxAlias)
             : base(title.StartsWith("쪽핀") ? title : "쪽핀 " + title, Wide, Tall(message, fields.Length, check != null))
         {
             this.title = title;
@@ -185,7 +185,7 @@ namespace JjokPin
             foreach (var name in fields)
             {
                 Controls.Add(new Label { Text = name, Font = strong, ForeColor = Muted, AutoSize = true, Location = new Point(Px(30), Px(y)) });
-                var box = new TextBox { BorderStyle = BorderStyle.None, Font = large, BackColor = BackColor, ForeColor = Ink, UseSystemPasswordChar = secret, AccessibleName = name, MaxLength = secret ? 200 : NoteMeta.MaxAlias };
+                var box = new TextBox { BorderStyle = BorderStyle.None, Font = large, BackColor = BackColor, ForeColor = Ink, UseSystemPasswordChar = secret, AccessibleName = name, MaxLength = secret ? 200 : max };
                 box.Location = new Point(Px(44), Px(y + 22) + (Px(40) - box.PreferredHeight) / 2);
                 box.Width = ClientSize.Width - Px(88);
                 box.Tag = new Rectangle(Px(32), Px(y + 22), ClientSize.Width - Px(64), Px(40));

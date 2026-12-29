@@ -62,6 +62,8 @@ namespace JjokPin.Core
                 note.Modified = File.GetLastWriteTime(path);
                 note.Unwritable = Protected(path);
                 note.Meta = ReadJson<NoteMeta>(Path.Combine(NotesDir, id + ".json")) ?? new NoteMeta();
+                if (!note.Encrypted) note.Title = NoteMeta.CleanTitle(note.Meta.Title);
+                note.Meta.Title = null; // 잠긴 메모의 제목은 잠긴 파일 안의 것만 믿는다
                 list.Add(note);
             }
             return list;
@@ -157,6 +159,7 @@ namespace JjokPin.Core
             // 원래 메모와 꼭 겹치면 못 알아보므로 조금 비켜 놓고, 숨긴 메모였어도 보여 준다
             if (look.X != int.MinValue && look.Y != int.MinValue) { look.X += 28; look.Y += 28; }
             look.Hidden = false;
+            look.Title = null; // 제목이 같으면 어느 쪽인지 모른다
             Move(path, Path.Combine(NotesDir, other + Plain));
             WriteAtomic(Path.Combine(NotesDir, other + ".json"), ToJson(look));
             return true;
@@ -259,20 +262,22 @@ namespace JjokPin.Core
             {
                 var path = PathOf(note);
                 var now = note.Text;
-                if (now != note.SavedText || !File.Exists(path))
+                if (now != note.SavedText || note.Encrypted && note.Title != note.SavedTitle || !File.Exists(path))
                 {
                     if (now.Length == 0 && !File.Exists(path)) blank = path;
                     try
                     {
-                        if (note.Encrypted) WriteLocked(path, note.Envelope, note.Key, now);
+                        if (note.Encrypted) WriteLocked(path, note.Envelope, note.Key, Pack(now, note.Title));
                         else WriteAtomic(path, Utf8.GetBytes(now));
                     }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { note.Unwritable = e is UnauthorizedAccessException || Protected(path); throw; }
                     note.SavedText = now;
+                    note.SavedTitle = note.Title;
                 }
                 note.Unwritable = Protected(path);
             }
             var look = Path.Combine(NotesDir, note.Id + ".json");
+            note.Meta.Title = note.Encrypted ? null : note.Title;
             try { WriteAtomic(look, ToJson(note.Meta)); }
             catch (Exception e) when (blank != null && (e is IOException || e is UnauthorizedAccessException))
             {
@@ -280,6 +285,41 @@ namespace JjokPin.Core
                 try { Delete(blank); if (!File.Exists(look)) Delete(look + ".tmp"); }
                 catch (Exception again) when (again is IOException || again is UnauthorizedAccessException) { }
                 throw;
+            }
+        }
+
+        // ── 따로 정한 제목 ──
+
+        // 잠긴 파일에는 글 뒤에 제목을 붙여 함께 암호화한다. 글에는 0 이 들 수 없어 섞이지 않고, 제목이 없으면 예전과 같은 파일이다
+        const string TitleMark = "\0쪽핀 제목\0";
+
+        internal static string Pack(string text, string title) => title == null ? text : text + TitleMark + title;
+
+        internal static string Unpack(byte[] payload, out string title)
+        {
+            var all = Utf8.GetString(payload);
+            var at = all.LastIndexOf(TitleMark, StringComparison.Ordinal);
+            title = at < 0 ? null : NoteMeta.CleanTitle(all.Substring(at + TitleMark.Length));
+            return at < 0 ? all : all.Substring(0, at);
+        }
+
+        internal string TitleIn(string dir, string id) => NoteMeta.CleanTitle(ReadJson<NoteMeta>(Path.Combine(dir, id + ".json"))?.Title);
+
+        static readonly Regex LookFile = new Regex(@"^(.+?)\.json(?:(?:~.*)?\.tmp|\.broken\d*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>고른 메모의 모양 파일에서 제목을 지운다. 저장하다 남은 임시 파일과 읽지 못해 따로 둔 파일에 제목이 있으면 그 파일을 지운다.</summary>
+        internal void HideTitles(string dir, Func<string, bool> which)
+        {
+            if (!Directory.Exists(dir)) return;
+            foreach (var path in Directory.GetFiles(dir))
+            {
+                var match = LookFile.Match(Path.GetFileName(path));
+                if (!match.Success || !which(match.Groups[1].Value)) continue;
+                if (Utf8.GetString(File.ReadAllBytes(path)).IndexOf("\"Title\"", StringComparison.Ordinal) < 0) continue;
+                var look = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? ReadJson<NoteMeta>(path) : null;
+                if (look == null) { Delete(path); continue; }
+                look.Title = null;
+                WriteAtomic(path, ToJson(look));
             }
         }
 
