@@ -218,7 +218,7 @@ namespace JjokPin
                 var start = Math.Min(at.Min, text.Length);
                 return text.Substring(start, Math.Min(at.Max, text.Length) - start);
             }
-            set { Ready(); base.SelectedText = value; }
+            set { if (Closed) return; Ready(); base.SelectedText = value; }
         }
 
         protected override void OnTextChanged(EventArgs e)
@@ -298,6 +298,32 @@ namespace JjokPin
 
         void RestyleAll() { all = true; Restyle(); }
 
+        // 꾸미는 동안 화면 갱신을 멈춘다. 숨은 창에 WM_SETREDRAW 켬을 보내면 윈도우가 그 창을 보이게 하므로, 보이는 창에서만 끄고 켠다
+        bool StopPaint()
+        {
+            if (!Visible) return false;
+            SendMessage(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero);
+            return true;
+        }
+
+        void StartPaint() => SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int how);
+
+        /// <summary>잠긴 메모라서 글을 받지 않는다. 글자, 붙여넣기, 한글 조합, 되돌리기를 모두 버린다.</summary>
+        public bool Closed { get; private set; }
+
+        /// <summary>글 상자를 숨기고 글이 들어가지 않게 하거나, 다시 보이고 글을 받는다.</summary>
+        public void Open(bool on)
+        {
+            Closed = !on;
+            if (on) Enabled = true;
+            Visible = on;
+            if (on) return;
+            Enabled = false;
+            if (IsHandleCreated) ShowWindow(Handle, 0); // 윈폼이 이미 숨겼다고 알고 있으면 Visible 은 아무 일도 하지 않는다
+        }
+
         // ── 커서가 없는 줄의 기호 숨기기 ──
 
         ITextDocument Document()
@@ -349,7 +375,7 @@ namespace JjokPin
             if (marks.Count == 0) return;
             var at = Point.Empty;
             SendMessage(Handle, 0x4DD, IntPtr.Zero, ref at); // EM_GETSCROLLPOS
-            SendMessage(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero); // WM_SETREDRAW 끔
+            var paints = StopPaint();
             try
             {
                 Quietly(() =>
@@ -364,7 +390,7 @@ namespace JjokPin
             finally
             {
                 SendMessage(Handle, 0x4DE, IntPtr.Zero, ref at); // EM_SETSCROLLPOS
-                SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+                if (paints) StartPaint();
                 if (scroll) SendMessage(Handle, 0xB7, IntPtr.Zero, IntPtr.Zero); // EM_SCROLLCARET: 줄이 길어져 커서가 밀려났을 때
                 Invalidate();
             }
@@ -435,7 +461,7 @@ namespace JjokPin
         /// <summary>고른 글에 기호를 씌우거나 벗긴다. 조합하던 한글은 먼저 끝내서 글에 넣는다.</summary>
         void Format(MdStyle style, int tries = 0)
         {
-            if (IsDisposed || !IsHandleCreated || ReadOnly) return;
+            if (IsDisposed || !IsHandleCreated || ReadOnly || Closed) return;
             if (composition.Active)
             {
                 var context = ImmGetContext(Handle);
@@ -515,7 +541,7 @@ namespace JjokPin
             var length = SelectionLength;
             var scroll = Point.Empty;
             SendMessage(Handle, 0x4DD, IntPtr.Zero, ref scroll); // EM_GETSCROLLPOS
-            SendMessage(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero); // WM_SETREDRAW 끔
+            var paints = StopPaint();
             styledColor = ForeColor;
             styledBack = BackColor;
             try
@@ -542,7 +568,7 @@ namespace JjokPin
             {
                 Select(start, length); // 꾸미다 실패해도 되돌린다. 꾸미던 줄이 골라진 채면 다음 글자가 그 줄을 덮는다
                 SendMessage(Handle, 0x4DE, IntPtr.Zero, ref scroll); // EM_SETSCROLLPOS
-                SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+                if (paints) StartPaint();
                 Invalidate();
             }
             if (text.Length == 0) SelectionFont = titleFont;
@@ -684,7 +710,7 @@ namespace JjokPin
             {
                 // 숨은 기호도 함께 복사되게 잠깐 보였다가 다시 숨긴다. 막 고친 글이면 다시 꾸밀 때 숨긴다
                 if (pending || loose) { Reveal(); base.WndProc(ref m); settle.Start(); return; }
-                SendMessage(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero);
+                var paints = StopPaint();
                 Reveal();
                 try { base.WndProc(ref m); }
                 finally
@@ -693,11 +719,12 @@ namespace JjokPin
                     int start = at.Min, end = at.Max;
                     loose = false;
                     if (!Try(() => Veil(r => r.Start < end && r.Start + r.Length > start))) RestyleAll();
-                    SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+                    if (paints) StartPaint();
                     Invalidate();
                 }
                 return;
             }
+            if (Closed && (Edits(ref m) || Undoes(ref m))) return;
             if (Edits(ref m)) Ready();
             if (Undoes(ref m)) loose = true; // 살아난 글은 지울 때의 모양(기호가 보이던 모양)으로 돌아온다
             if (m.Msg == 0x10D) composition.Start();     // WM_IME_STARTCOMPOSITION

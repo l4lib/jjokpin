@@ -11,7 +11,7 @@ using System.Windows.Forms;
 using JjokPin;
 using JjokPin.Core;
 
-static class WindowCheck
+static partial class WindowCheck
 {
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
 
@@ -193,9 +193,12 @@ static class WindowCheck
     }
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         Application.EnableVisualStyles();
+        // 인자 lock 은 잠그기만, rest 는 나머지만. 없으면 모두
+        if (args.FirstOrDefault() != "rest") Locks();
+        if (args.FirstOrDefault() == "lock") { Console.WriteLine("failed " + failed); return failed; }
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-window-" + Guid.NewGuid().ToString("N"));
         var store = new NoteStore(dir);
         store.EnsureWritable();

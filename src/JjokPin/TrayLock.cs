@@ -235,6 +235,9 @@ namespace JjokPin
             }
         }
 
+        /// <summary>잠긴 메모에 글이 들어왔을 때.</summary>
+        public void Refused(NoteForm form) { if (!form.IsDisposed) Tell(form, "잠긴 메모에는 글을 쓸 수 없습니다. 방금 넣은 글은 저장하지 않았습니다.\n잠금을 푼 뒤에 다시 써 주세요."); }
+
         // 메모가 잠기면 제목이 보이는 창도 닫는다(취소한 것이 된다)
         void CloseTitle() { if (titling != null && Shut(titled)) titling.Close(); }
 

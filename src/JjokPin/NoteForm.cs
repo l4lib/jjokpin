@@ -288,7 +288,14 @@ namespace JjokPin
         {
             if (swapping) return;
             if (draft.Take(box.Text)) { UpdateTitle(); Touch(); }
-            else if (!app.Shut(Note) && !draft.Loaded) ShowContent(); // 창이 옛 글이면 메모의 글로 다시 채운다
+            else if (draft.Loaded) return;
+            else if (!app.Shut(Note)) ShowContent(); // 창이 옛 글이면 메모의 글로 다시 채운다
+            else if (box.TextLength > 0)
+            {
+                // 글 상자가 막혀 있어 여기로 올 일은 없다. 그래도 들어온 글이 있으면 말없이 버리지 않는다
+                ShowContent();
+                BeginInvoke((Action)(() => app.Refused(this)));
+            }
         }
 
         /// <summary>메모가 잠겼는지, 풀렸는지에 맞춰 창을 다시 채운다. 실행 취소 기록도 비운다.</summary>
@@ -297,12 +304,12 @@ namespace JjokPin
             draft.Unload();
             var show = !app.Shut(Note);
             var text = show ? Note.Text.Replace("\r\n", "\n") : "";
-            if (show != box.Visible || locked.Visible == show || box.Text != text)
+            if (show != box.Visible || show == box.Closed || locked.Visible == show || box.Text != text)
             {
                 var focused = ContainsFocus;
                 swapping = true;
                 if (box.Text != text) { box.Text = text; box.ClearUndo(); }
-                box.Visible = show;
+                box.Open(show);
                 locked.Visible = !show;
                 swapping = false;
                 sinceUse.Restart();
