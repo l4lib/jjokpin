@@ -11,7 +11,7 @@ namespace JjokPin.Core
     public sealed class Release
     {
         public const string Home = "https://github.com/l4lib/jjokpin";
-        static readonly Regex Form = new Regex(@"^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})(-[0-9A-Za-z.]{1,20})?\z");
+        static readonly Regex Form = new Regex(@"^v?([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})(-[0-9A-Za-z.]{1,20})?\z");
 
         [DataMember] string tag_name = null;
 
@@ -46,7 +46,8 @@ namespace JjokPin.Core
 
         /// <summary>서버가 200 이 아닌 답을 준 까닭.</summary>
         public static string Refused(int status) =>
-            status == 403 || status == 429 ? "GitHub가 잠시 요청을 막았습니다. 짧은 시간에 여러 번 물으면 그럴 수 있습니다. 나중에 다시 해 주세요."
+            status == 407 ? "회사 네트워크(프록시)가 로그인을 요구해서 GitHub에 묻지 못했습니다."
+            : status == 403 || status == 429 ? "GitHub나 회사 네트워크가 요청을 막았습니다. 짧은 시간에 여러 번 물었다면 나중에 다시 해 주세요."
             : status == 404 ? "GitHub에서 공개된 릴리스를 찾지 못했습니다."
             : "GitHub가 오류로 답했습니다(HTTP " + status + "). 나중에 다시 해 주세요.";
 

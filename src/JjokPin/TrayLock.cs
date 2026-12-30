@@ -298,21 +298,23 @@ namespace JjokPin
             var page = dialog.Lock;
             var asked = page.Mode;
             if (asked == vault.Mode && page.Minutes == settings.AutoLockMinutes && page.HideFromCapture == settings.HideFromCapture && page.LockApp == settings.AutoLockApp) return true;
+            var (minutes, hide) = (settings.AutoLockMinutes, settings.HideFromCapture);
             settings.AutoLockMinutes = page.Minutes;
-            if (page.HideFromCapture && !settings.HideFromCapture) Desktop.CheckHide(dialog);
-            settings.HideFromCapture = page.HideFromCapture;
-            SaveSettings();
+            if (page.HideFromCapture && !hide) Desktop.CheckHide(dialog);
+            settings.HideFromCapture = page.HideFromCapture; // 방식을 바꾸다 뜨는 창도 가린다
             if (asked != vault.Mode)
                 try { SetMode(dialog, asked); }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(dialog, "끝내지 못했습니다. 메모는 그대로 있습니다. 저장 폴더를 확인하고 다시 해 주세요.\n\n" + e.Message); }
             // 암호만 확인하고 그만뒀으면 그러느라 연 메모를 다시 잠근다
             if (vault.Mode == LockMode.All && session.Ring == null) LockNow();
-            settings.AutoLockApp = page.LockApp && vault.HasPassword; // 암호가 없으면 잠글 수 없다
+            var done = vault.Mode == asked;
+            if (done) settings.AutoLockApp = page.LockApp && vault.HasPassword; // 암호가 없으면 잠글 수 없다
+            else (settings.AutoLockMinutes, settings.HideFromCapture) = (minutes, hide);
             SaveSettings();
             RefreshTrayMenu();
             foreach (var f in forms) f.ShowContent();
             list?.Close(); // 방식에 따라 목록에 보이는 것이 달라지므로 새로 연다
-            if (vault.Mode == asked || AppLocked) return true;
+            if (done || AppLocked) return done;
             page.Mode = vault.Mode; // 그만뒀거나 못 바꿨다: 지금 방식을 다시 보인다
             dialog.Go(SettingsTab.Lock);
             return false;

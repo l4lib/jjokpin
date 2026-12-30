@@ -31,7 +31,7 @@
 - Notes save automatically after you stop typing. Text is stored as Markdown.
 - You can encrypt and lock notes with a master password. Lock only selected notes or lock all (default is off).
 - Choose a light or dark theme.
-- No account, sync, network connection, or usage tracking.
+- There is no account, synchronization, or usage history collection. It connects to the internet only when you press `업데이트 확인` (Check for updates) in Settings.
 
 ## Screenshots
 
@@ -195,7 +195,7 @@ If startup is enabled, first turn off <strong>윈도우를 켤 때 쪽핀 실행
 <details>
 <summary>Does JjokPin connect to the internet or track usage?</summary>
 
-No. JjokPin does not connect to the network or collect usage data.
+Usage history is not collected. It connects to the network only when you click the <strong>업데이트 확인</strong> (Check for updates) button in Settings, and asks GitHub’s public release address (`api.github.com`) for the newest version once. It does not send notes, the version being used, or PC information. Like other web connections, the connected IP address is visible on GitHub. It does not check automatically, nor does it download or change new versions on its own.
 </details>
 
 <details>

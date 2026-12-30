@@ -695,11 +695,13 @@ public sealed class NoteStoreTests : IDisposable
     public void Settings_appLockSurvivesRestart_andBrokenFileStartsLocked()
     {
         Assert.False(Store().LoadSettings().AppLocked); // 처음 켤 때
+        Assert.False(Store().LoadSettings().Unread);
         Store().SaveSettings(new Settings { AppLocked = true, AutoLockApp = true });
         var again = Store().LoadSettings();
         Assert.True(again.AppLocked && again.AutoLockApp);
         System.IO.File.WriteAllText(System.IO.Path.Combine(root, "settings.json"), "{\"AppLoc");
         Assert.True(Store().LoadSettings().AppLocked);
+        Assert.True(Store().LoadSettings().Unread);
     }
 }
 

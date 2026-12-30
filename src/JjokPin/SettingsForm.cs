@@ -27,6 +27,7 @@ namespace JjokPin
         {
             this.pages = pages;
             ShowInTaskbar = false;
+            TopMost = true; // 항상 위에 고정한 메모에 가리지 않게. 다른 프로그램을 열 때는 내린다(SettingsPage.Outside)
             side = new ListBox
             {
                 AccessibleName = "설정 목록", BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Px(36), IntegralHeight = false,

@@ -116,9 +116,13 @@ namespace JjokPin
             return link;
         }
 
+        /// <summary>브라우저나 폴더를 열기 전에: 새로 뜨는 창을 설정 창이 가리지 않게 한다.</summary>
+        protected void Outside() { if (FindForm() is Form form) form.TopMost = false; }
+
         /// <summary>브라우저로 연다. 열지 못하면 주소를 알린다.</summary>
         protected void Browse(string address)
         {
+            Outside();
             try { System.Diagnostics.Process.Start(address); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception || e is System.IO.FileNotFoundException)
             {
@@ -138,7 +142,7 @@ namespace JjokPin
             Write("데이터 폴더", Strong, 0, 98, Muted);
             var path = Write(folder, Body, 0, 122, Ink, 20);
             path.AutoEllipsis = true;
-            Push("데이터 폴더 열기", 0, 150, 130, openFolder);
+            Push("데이터 폴더 열기", 0, 150, 130, () => { Outside(); openFolder(); });
         }
     }
 

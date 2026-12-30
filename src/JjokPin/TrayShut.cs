@@ -14,6 +14,7 @@ namespace JjokPin
 
         readonly List<string> held = new List<string>(); // 잠긴 동안 생긴, 풀었을 때 알릴 말
         PromptForm gate;
+        bool telling; // 처음 알림이 떠 있다. 그동안 단축키를 또 눌러도 하나만 띄운다
 
         /// <summary>마지막으로 쓴 메모. 쪽핀을 풀면 이 메모가 앞에 온다.</summary>
         public NoteForm Front;
@@ -33,14 +34,16 @@ namespace JjokPin
         /// <summary>메뉴나 단축키로 잠글 때. 암호가 없으면 먼저 정하고, 처음에는 무엇을 막지 못하는지 알린다.</summary>
         void LockAppByHand()
         {
-            if (Gate()) return;
+            if (telling || Gate()) return;
             if (!vault.HasPassword)
             {
                 if (CreatePassword("쪽핀을 다시 열 때 쓸 암호입니다. 메모를 잠글 때도 이 암호를 씁니다.\n" + OnlyScreen, "암호를 잊으면 쪽핀을 풀 수 없다는 것을 알고 있어요.") == null) return;
             }
             else if (!settings.AppLockTold && vault.Mode != LockMode.All)
             {
-                if (MessageBox.Show(Settling, OnlyScreen + "\n\n쪽핀을 잠글까요?", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+                telling = true;
+                try { if (MessageBox.Show(Settling, OnlyScreen + "\n\n쪽핀을 잠글까요?", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return; }
+                finally { telling = false; }
             }
             settings.AppLockTold = true;
             LockApp();
@@ -87,7 +90,7 @@ namespace JjokPin
         {
             settings.AppLocked = false;
             SaveSettings();
-            Balloon("암호를 확인하는 파일(lock.key)이 없어 쪽핀 잠금을 풀었습니다.");
+            Balloon(settings.Unread ? "설정 파일을 읽지 못해 처음 설정으로 시작했습니다. 메모는 그대로 있습니다." : "암호를 확인하는 파일(lock.key)이 없어 쪽핀 잠금을 풀었습니다.");
         }
 
         void UnlockApp()

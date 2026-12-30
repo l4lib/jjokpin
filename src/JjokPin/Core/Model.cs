@@ -157,6 +157,9 @@ namespace JjokPin.Core
         /// <summary>쪽핀 잠금은 화면만 가린다고 이미 알렸다.</summary>
         [DataMember(EmitDefaultValue = false)] public bool AppLockTold;
 
+        /// <summary>파일이 깨져 읽지 못하고 처음 설정으로 시작했다. 파일에는 적지 않는다.</summary>
+        public bool Unread;
+
         [OnDeserializing]
         void Defaults(StreamingContext c)
         {

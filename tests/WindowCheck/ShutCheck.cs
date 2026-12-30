@@ -53,7 +53,7 @@ static partial class WindowCheck
         act();
         Pump(500);
         stop = true;
-        spy.Join();
+        while (spy.IsAlive) Pump(10); // 살피는 스레드가 이 스레드의 창에 이름을 묻는 중이면 Join 은 끝나지 않는다
         return string.Join(" | ", leaks);
     }
 
@@ -151,6 +151,19 @@ static partial class WindowCheck
                 Check("locked by the hotkey right after typing", app.AppLocked && Open() == "", Open());
                 Check("what was typed is saved", File.ReadAllText(Path.Combine(dir, "notes", "n0.md")).Contains("abc"));
                 open();
+
+                // 처음 알림이 떠 있을 때 단축키를 또 눌러도 하나만 뜬다
+                settings.AppLockTold = false;
+                var questions = 0;
+                using (var again = new System.Windows.Forms.Timer { Interval = 500 })
+                {
+                    again.Tick += (s, e) => { again.Stop(); hotkey(); Pump(300); questions = Visible(GetCurrentThreadId()).Count(t => t == "쪽핀"); lockApp(); };
+                    again.Start();
+                    Call(app, "LockAppByHand");
+                }
+                Check("the first question is asked once, even if the hotkey is pressed again", questions == 1 && app.AppLocked && Open() == "", "seen " + questions);
+                open();
+                settings.AppLockTold = true;
 
                 // 메모별로 잠근 것
                 Asked(Enter, () => Menu(forms[1], "이 메모 잠그기"));

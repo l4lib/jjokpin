@@ -52,6 +52,9 @@ static partial class WindowCheck
         public void Dispose() => listener.Stop();
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
+    static bool OnTop(Form f) => (GetWindowLong(f.Handle, -20) & 8) != 0; // WS_EX_TOPMOST
+
     static void Settles()
     {
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-settings-" + Guid.NewGuid().ToString("N"));
@@ -141,11 +144,26 @@ static partial class WindowCheck
             dialog(SettingsTab.Lock, f =>
             {
                 f.Lock.Mode = LockMode.Selected;
+                Field<RoundRadio[]>(f.Lock, "minutes")[2].Checked = true;
+                Field<RoundCheck>(f.Lock, "hide").Checked = true;
+                Field<ComboBox>(f.Look, "size").SelectedIndex = 6;
+                Field<TextBox[]>(f.Hotkeys, "boxes")[1].Tag = "Ctrl+Alt+S";
+                var file = File.ReadAllText(Path.Combine(dir, "settings.json"));
                 var asked = Asked(Cancel, () => Key(Keys.Enter));
+                Check("password cancelled: nothing else was applied or saved", File.ReadAllText(Path.Combine(dir, "settings.json")) == file && settings.AutoLockMinutes == 5 && !settings.HideFromCapture && settings.FontSize == 14.25f && settings.Hotkeys[1] == "");
                 Check("lock way, password cancelled: window stays, shows the old way", asked == 1 && f.DialogResult == DialogResult.None && f.Lock.Mode == LockMode.Off && !app.Vault.HasPassword, "asked " + asked);
                 f.Lock.Mode = LockMode.Selected;
                 asked = Asked(First, () => Key(Keys.Enter));
                 Check("lock way: password made, window closes", asked == 1 && f.DialogResult == DialogResult.OK && app.Vault.Mode == LockMode.Selected, "asked " + asked);
+            });
+            Check("lock way: the rest was applied with it", settings.AutoLockMinutes == 15 && settings.HideFromCapture && settings.FontSize == 21f && settings.Hotkeys[1] == "Ctrl+Alt+S");
+
+            // 항상 위에 고정한 메모에 가리지 않고, 다른 프로그램을 열 때는 내려온다
+            dialog(SettingsTab.General, f =>
+            {
+                var up = OnTop(f);
+                Call(f.General, "Outside");
+                Check("above pinned notes, until something else is opened", up && !OnTop(f));
             });
 
             // 업데이트
@@ -179,6 +197,8 @@ static partial class WindowCheck
                 Check("older release: up to date", says().Contains("가장 새 버전") && !links(), says());
                 press(FakeServer.Http("403 Forbidden", "{}"));
                 Check("too many requests: says so", says().Contains("확인하지 못") && says().Contains("막았습니다") && !links(), says());
+                press(FakeServer.Http("407 Proxy Authentication Required", "{}"));
+                Check("company proxy: says so, not GitHub", says().Contains("프록시"), says());
                 press(FakeServer.Http("404 Not Found", "{}"));
                 Check("no release: says so", says().Contains("찾지 못했습니다"), says());
                 press(FakeServer.Http("500 Oops", ""));

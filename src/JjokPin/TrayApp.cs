@@ -234,9 +234,10 @@ namespace JjokPin
 
         bool startsWithWindows;
 
-        /// <summary>설정 창에서 확인을 눌렀을 때. 잠금 방식을 바꾸지 못했으면 창을 그대로 둔다.</summary>
+        /// <summary>설정 창에서 확인을 눌렀을 때. 잠금 방식을 바꾸지 못했으면 아무것도 바꾸지 않고 창을 그대로 둔다.</summary>
         bool Apply(SettingsForm dialog)
         {
+            if (!ApplyLock(dialog)) return false; // 암호를 묻다 그만둘 수 있으므로 먼저
             // 값을 바꿨을 때만 손댄다(다른 폴더의 쪽핀이 만든 바로가기를 덮지 않게)
             if (dialog.General.RunAtStartup != startsWithWindows)
                 try { StartupShortcut.Set(dialog.General.RunAtStartup); startsWithWindows = dialog.General.RunAtStartup; }
@@ -248,7 +249,6 @@ namespace JjokPin
             settings.FontSize = look.PointSize;
             SaveSettings();
             if (newLook) foreach (var f in forms) f.ApplyLook();
-            if (!ApplyLock(dialog)) return false;
             SetTheme(look.Dark);
             return true;
         }

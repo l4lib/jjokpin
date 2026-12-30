@@ -38,7 +38,14 @@ public class ReleaseTests
     [InlineData("{\"tag_name\":\"v1.3.0\\n\"}")]
     [InlineData("{\"tag_name\":\"v99999999999.0.0\"}")]
     [InlineData("{\"tag_name\":\"v1.3")]
+    [InlineData("{\"tag_name\":\"v９.0.0\"}")]
     public void Parse_refusesWhatItCannotRead(string json) => Assert.Null(Read(json));
+
+    [Theory]
+    [InlineData(407, "프록시")]
+    [InlineData(403, "회사 네트워크")]
+    [InlineData(500, "500")]
+    public void Refused_saysWhoStoppedIt(int status, string word) => Assert.Contains(word, Release.Refused(status));
 
     [Fact]
     public void Status_text()
