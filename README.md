@@ -53,7 +53,7 @@
 
 ## 빠른 시작
 
-1. [최신 릴리스](https://github.com/l4lib/jjokpin/releases/latest)에서 `JjokPin-1.2.1.zip`을 내려받습니다.
+1. [최신 릴리스](https://github.com/l4lib/jjokpin/releases/latest)에서 `JjokPin-1.2.2.zip`을 내려받습니다.
 2. 압축을 풀어 쓰기 권한이 있는 폴더에 둡니다.
 3. `JjokPin.exe`를 실행합니다. 압축 파일 안에서 바로 실행하지 마세요.
 
@@ -222,7 +222,7 @@ X는 메모를 숨깁니다. 다시 표시하려면 트레이 아이콘을 두 �
 내려받은 zip 파일의 SHA-256 값은 PowerShell에서 확인할 수 있습니다.
 
 ```powershell
-Get-FileHash .\JjokPin-1.2.1.zip
+Get-FileHash .\JjokPin-1.2.2.zip
 ```
 
 출력된 값을 릴리스에 표시된 SHA-256 값과 대조하세요.

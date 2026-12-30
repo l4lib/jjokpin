@@ -613,6 +613,8 @@ namespace JjokPin
         public void Cover()
         {
             foreach (var m in new[] { menu, palette, edit }) m.Close();
+            tips.Active = false; // 떠 있던 단추 설명은 메모를 감춰도 남는다
+            tips.Active = true;
             Hide();
         }
 

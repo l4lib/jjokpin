@@ -52,7 +52,7 @@
 
 ## Get started
 
-1. Download `JjokPin-1.2.1.zip` from the [latest release](https://github.com/l4lib/jjokpin/releases/latest).
+1. Download `JjokPin-1.2.2.zip` from the [latest release](https://github.com/l4lib/jjokpin/releases/latest).
 2. Extract it to a folder where you can write files.
 3. Run `JjokPin.exe`. Do not run it from inside the archive.
 
@@ -206,7 +206,7 @@ The executable is unsigned, so Windows SmartScreen may show a warning. Confirm t
 To check the downloaded zip's SHA-256 checksum in PowerShell:
 
 ```powershell
-Get-FileHash .\JjokPin-1.2.1.zip
+Get-FileHash .\JjokPin-1.2.2.zip
 ```
 
 Compare the output with the SHA-256 value listed on the release page.

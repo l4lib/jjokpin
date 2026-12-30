@@ -18,6 +18,7 @@ namespace JjokPin
 
         /// <summary>마지막으로 쓴 메모. 쪽핀을 풀면 이 메모가 앞에 온다.</summary>
         public NoteForm Front;
+        List<Form> stack = new List<Form>(); // 잠그기 직전에 앞에 있던 메모부터. 하나씩 감추는 동안 윈도우가 다음 메모를 켜서 순서가 뒤집힌다
 
         public bool AppLocked => settings.AppLocked;
 
@@ -60,6 +61,7 @@ namespace JjokPin
         {
             if (AppLocked || !vault.HasPassword) return;
             settings.AppLocked = true;
+            stack = Desktop.FrontToBack(forms);
             foreach (var f in forms) f.Cover();
             tray.ContextMenuStrip.Close();
             CloseWindows();
@@ -106,9 +108,14 @@ namespace JjokPin
             RefreshTrayMenu();
             if (vault.Mode == LockMode.All) session.UnlockAll(keys);
             var front = Front;
+            var order = stack.Concat(forms).Distinct().ToList();
             foreach (var f in forms.ToArray()) f.Uncover();
             if (AppLocked) return; // 알림을 보는 사이에 다시 잠겼다
-            if (front != null && !front.IsDisposed && front.Visible) { front.BringToFront(); front.Activate(); } // 이미 켜진 창이면 Activate 만으로는 앞으로 오지 않는다
+            order.RemoveAll(f => f.IsDisposed || !f.Visible);
+            if (!order.Contains(front)) front = order.FirstOrDefault() as NoteForm; // 잠긴 채 켜졌거나 마지막 메모를 숨겨 두었다
+            front?.Activate();
+            // 감췄다 보인 메모는 다른 프로그램 뒤에 남는다. 뒤에 있던 것부터 하나씩 앞으로 꺼내 잠그기 전 순서로 쌓고, 마지막에 쓴 메모를 맨 앞에 둔다. 고정한 것은 고정한 것끼리 쌓인다
+            foreach (var f in order.OrderBy(f => f != front).Reverse()) Desktop.Stack(new[] { f });
             if (forms.Count == 0) NewNote();
             saveErrorShown = true;
             var left = forms.Count(f => !f.Save());

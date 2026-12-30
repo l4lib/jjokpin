@@ -61,6 +61,19 @@ static partial class WindowCheck
         return string.Join(" | ", leaks);
     }
 
+    /// <summary>항상 위가 아닌 창 가운데 맨 앞에서부터, 우리 메모의 순서. 다른 창이 사이에 있으면 ? 로 적는다.</summary>
+    static string Pile(Form[] notes, bool pinned)
+    {
+        var seen = new List<string>();
+        EnumWindows((h, d) =>
+        {
+            var at = Array.FindIndex(notes, f => f.Handle == h);
+            if (IsWindowVisible(h) && ReallyOnTop(h) == pinned && (at >= 0 || !pinned)) seen.Add(at >= 0 ? at.ToString() : "?");
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(" ", seen.Take(seen.FindLastIndex(s => s != "?") + 1));
+    }
+
     static void Shuts()
     {
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-shut-" + Guid.NewGuid().ToString("N"));
@@ -151,11 +164,30 @@ static partial class WindowCheck
                 Click(Middle(Field<Control>(forms[0], "box")));
                 Key(Keys.End);
                 Type("abc");
+                foreach (var i in new[] { 2, 1, 0 }) { forms[i].BringUp(); forms[i].BringToFront(); }
+                Pump(200);
+                Check("before: the notes are piled 0 1 2", Pile(forms, false) == "0 1 2", Pile(forms, false));
                 hotkey();
                 Pump(300);
                 Check("locked by the hotkey right after typing", app.AppLocked && Open() == "", Open());
                 Check("what was typed is saved", File.ReadAllText(Path.Combine(dir, "notes", "n0.md")).Contains("abc"));
                 open();
+                Check("opened: every note is before other programs, piled as before", Pile(forms, false) == "0 1 2", Pile(forms, false));
+                Type("d");
+                Check("opened: the caret is where it was", GetForegroundWindow() == forms[0].Handle && Field<NoteEditor>(forms[0], "box").Text.Contains("abcd"), Field<NoteEditor>(forms[0], "box").Text);
+
+                // 고정한 메모는 고정한 채 앞에, 마지막에 쓴 고정하지 않은 메모에 커서
+                Key(Keys.Back);
+                foreach (var i in new[] { 2, 1 }) { forms[i].BringUp(); forms[i].SetTopMost(true); }
+                forms[0].BringUp();
+                Pump(200);
+                var pinned = Pile(forms, true);
+                lockApp();
+                open();
+                Check("opened: pinned notes stay pinned and piled as before", pinned == "1 2" && Pile(forms, true) == pinned && Pile(forms, false) == "0" && forms.Take(3).Select(f => f.Note.Meta.TopMost).SequenceEqual(new[] { false, true, true }) && GetForegroundWindow() == forms[0].Handle, pinned + " -> " + Pile(forms, true) + " / " + Pile(forms, false));
+                foreach (var i in new[] { 2, 1 }) forms[i].SetTopMost(false);
+                forms[0].BringUp();
+                Pump(200);
 
                 // 처음 알림이 떠 있을 때 단축키를 또 눌러도 하나만 뜬다
                 settings.AppLockTold = false;
@@ -248,7 +280,7 @@ static partial class WindowCheck
             var first = Leaks(() => asks = Asked(Cancel, () => next = new TrayApp(new NoteStore(dir), signal)));
             Check("started again while locked: not one note was seen", next.AppLocked && asks == 1 && first == "", "asked " + asks + ", seen: " + first);
             Asked(Enter, () => Call(next, "UnlockApp"));
-            Check("then opened: notes are there", Forms(next).Count(f => f.Visible) == 3 && Forms(next).All(f => f.Note.Meta.Hidden || IsWindowVisible(f.Handle)), Open());
+            Check("then opened: notes are there, before other programs, one is ready to write in", !Pile(Forms(next).ToArray(), false).Contains("?") && Forms(next).Any(f => f.Handle == GetForegroundWindow()) && Forms(next).Count(f => f.Visible) == 3 && Forms(next).All(f => f.Note.Meta.Hidden || IsWindowVisible(f.Handle)), Open());
 
             // 전체 잠금: 암호 한 번
             Asked(Enter, () => Forms(next)[0].BeginInvoke((Action)(() => Call(next, "SetMode", Forms(next)[0], LockMode.All))));
