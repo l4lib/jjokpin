@@ -37,13 +37,14 @@ namespace JjokPin
             side.DrawItem += DrawSide;
             side.GotFocus += (s, e) => side.Invalidate();
             side.LostFocus += (s, e) => side.Invalidate();
-            side.SelectedIndexChanged += (s, e) => { for (var i = 0; i < pages.Length; i++) pages[i].Visible = i == side.SelectedIndex; };
+            side.SelectedIndexChanged += (s, e) => { for (var i = 0; i < pages.Length; i++) pages[i].Visible = i == side.SelectedIndex; side.Invalidate(); };
             Controls.Add(side);
             foreach (var p in pages)
             {
                 p.Visible = false;
                 p.Location = new Point(Px(Left0), Px(30));
                 p.Size = new Size(ClientSize.Width - Px(Left0) - Px(10), ClientSize.Height - Px(30) - Px(Foot + 8));
+                p.Spread();
                 Controls.Add(p);
             }
             var cancel = MakeButton("취소", DialogResult.Cancel, ClientSize.Width - Px(202), ClientSize.Height - Px(52), 82, Theme.P.Button, Theme.P.Text);
@@ -68,7 +69,7 @@ namespace JjokPin
         void DrawSide(object sender, DrawItemEventArgs e)
         {
             if (e.Index < 0) return;
-            var on = e.Index == side.SelectedIndex;
+            var on = (e.State & DrawItemState.Selected) != 0; // 고른 칸이 바뀌는 중에는 SelectedIndex 가 아직 앞 칸일 수 있다
             var high = SystemInformation.HighContrast;
             using (var back = new SolidBrush(BackColor)) e.Graphics.FillRectangle(back, e.Bounds);
             var box = new RectangleF(e.Bounds.X + 1, e.Bounds.Y + Px(1), e.Bounds.Width - 3, e.Bounds.Height - Px(3));

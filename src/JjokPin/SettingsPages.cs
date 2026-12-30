@@ -78,6 +78,36 @@ namespace JjokPin
             return label;
         }
 
+        /// <summary>글이 정해 둔 것보다 여러 줄이 되면 그만큼 아래 것을 내린다. 글꼴 폭은 컴퓨터와 배율마다 조금씩 다르다.</summary>
+        public void Spread() => Spread(this);
+
+        static int Spread(Control parent)
+        {
+            // 자리를 옮기기 전에 모두 재 둔다
+            var all = parent.Controls.Cast<Control>().Select(c =>
+            {
+                var more = c is RoundRadio radio ? radio.More : c is Label label && label.AutoSize ? Wrapped(label) : c is Panel && !(c is Frame) ? Spread(c) : 0;
+                return new { Control = c, c.Top, More = more, Bottom = c.Top + (c is Label ? 1 : c.Height) };
+            }).ToList();
+            foreach (var c in all)
+            {
+                c.Control.Top += all.Where(o => o.More > 0 && o.Bottom <= c.Top).Sum(o => o.More);
+                if (!(c.Control is Label)) c.Control.Height += c.More;
+            }
+            return all.Sum(c => c.More);
+        }
+
+        // 폭이 모자라 늘어난 높이
+        static int Wrapped(Label label)
+        {
+            var limit = label.MaximumSize;
+            var tall = label.GetPreferredSize(Size.Empty).Height;
+            label.MaximumSize = Size.Empty;
+            var one = label.GetPreferredSize(Size.Empty).Height;
+            label.MaximumSize = limit;
+            return Math.Max(0, tall - one);
+        }
+
         protected RoundButton Push(string text, int x, int y, int width, Action click)
         {
             var button = new RoundButton { Text = text, Location = new Point(Px(x), Px(y)), Size = new Size(Px(width), Px(34)), Fill = Theme.P.Button, Ink = Theme.P.Text, Radius = Px(5) };
@@ -426,7 +456,7 @@ namespace JjokPin
             ask = Push("업데이트 확인", 0, 124, 120, Ask);
             result = Write("", Strong, 0, 178, Ink, 22);
             result.AccessibleRole = AccessibleRole.Alert;
-            detail = Write("", Body, 0, 204, Muted, 40);
+            detail = Write("", Body, 0, 204, Muted);
             changes = Link("바뀐 점 보기", 0, 250, () => Browse(found.Changes));
             open = Push("내려받기 페이지 열기", 0, 278, 160, () => Browse(found.Page));
             changes.Visible = open.Visible = false;
@@ -454,6 +484,8 @@ namespace JjokPin
             result.Text = text;
             result.ForeColor = color;
             detail.Text = more;
+            changes.Top = detail.Top + Math.Max(Px(46), detail.Height + Px(10)); // 설명이 길면 그 아래로
+            open.Top = changes.Top + Px(28);
         }
     }
 

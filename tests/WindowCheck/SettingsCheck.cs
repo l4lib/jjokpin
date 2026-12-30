@@ -55,6 +55,39 @@ static partial class WindowCheck
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
     static bool OnTop(Form f) => (GetWindowLong(f.Handle, -20) & 8) != 0; // WS_EX_TOPMOST
 
+    // 목록의 한 칸을 그리게 하고 고른 모양인지 본다
+    static bool Lit(ListBox side, int row, DrawItemState state)
+    {
+        using (var shot = new Bitmap(side.Width, side.ItemHeight))
+        using (var g = Graphics.FromImage(shot))
+        {
+            typeof(ListBox).GetMethod("OnDrawItem", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .Invoke(side, new object[] { new DrawItemEventArgs(g, side.Font, new Rectangle(0, 0, shot.Width, shot.Height), row, state) });
+            return Lit(shot, 0, side);
+        }
+    }
+    static bool Lit(Bitmap shot, int top, ListBox side) => shot.GetPixel(side.Width - 10, top + side.ItemHeight / 2).ToArgb() != side.BackColor.ToArgb();
+
+    // 설명과 그 아래 것이 겹치거나 4px 보다 가까운 것, 다 들어가지 않은 설명. 굵은 작은 제목은 보지 않는다
+    static List<string> Touching(Control parent)
+    {
+        var bad = new List<string>();
+        var all = parent.Controls.Cast<Control>().Where(c => (c.Text.Length > 0 || c is Panel) && !(c is Label && c.Font.Bold)).OrderBy(c => c.Top).ToList();
+        Func<Control, string> name = c => c.Text.Length > 0 ? c.Text.Substring(0, Math.Min(12, c.Text.Length)) : c.AccessibleName ?? c.GetType().Name;
+        foreach (var c in all)
+        {
+            if (c is Panel) bad.AddRange(Touching(c));
+            if (c is RoundRadio radio && radio.Detail != null && radio.Height < Menus.S(23) + TextRenderer.MeasureText(radio.Detail, radio.Font, new Size(radio.Width - Menus.S(26), int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.WordBreak).Height) bad.Add("cut: " + name(c));
+            foreach (var d in all.Where(d => d != c && d.Top >= c.Top && all.IndexOf(d) > all.IndexOf(c)))
+            {
+                var near = c.Bounds;
+                if (c is Label) near.Height += 4;
+                if (near.IntersectsWith(d.Bounds)) bad.Add(name(c) + " > " + name(d));
+            }
+        }
+        return bad;
+    }
+
     static void Settles()
     {
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-settings-" + Guid.NewGuid().ToString("N"));
@@ -139,6 +172,53 @@ static partial class WindowCheck
                     Check("fits: " + tab, over.Count == 0, string.Join(" / ", over));
                 }
             });
+
+            // 왼쪽 목록: 지나온 칸이 고른 모양으로 남지 않는다
+            dialog(SettingsTab.General, f =>
+            {
+                var side = Field<ListBox>(f, "side");
+                f.Go(SettingsTab.Hotkeys);
+                // 윈도우는 SelectedIndex 가 아직 앞 칸일 때 그 칸을 ‘고르지 않은 모양’으로 그리라고 할 수 있다
+                Check("told to draw the old row as not chosen while SelectedIndex is still there", !Lit(side, 2, DrawItemState.None));
+                Check("told to draw the new row as chosen before SelectedIndex moves", Lit(side, 3, DrawItemState.Selected));
+                var lit = new List<string>();
+                foreach (var walk in new[] { SettingsTab.General, SettingsTab.Look, SettingsTab.Hotkeys, SettingsTab.Lock, SettingsTab.About, SettingsTab.Update })
+                {
+                    using (var g = side.CreateGraphics()) g.Clear(Color.Magenta); // 앞에서 잘못 그린 것이 남아 있어도
+                    f.Go(walk);
+                    Pump(100);
+                    using (var shot = new Bitmap(side.Width, side.Height))
+                    {
+                        using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(side.PointToScreen(Point.Empty), Point.Empty, shot.Size);
+                        var rows = Enumerable.Range(0, 6).Where(i => Lit(shot, i * side.ItemHeight, side)).ToList();
+                        if (rows.Count != 1 || rows[0] != (int)walk || shot.GetPixel(side.Width - 1, side.Height - 1).ToArgb() != side.BackColor.ToArgb()) lit.Add(walk + ":" + string.Join(",", rows));
+                    }
+                }
+                Check("on the screen only the chosen row is lit, whatever was there before", lit.Count == 0, string.Join(" / ", lit));
+            });
+
+            // 맑은 고딕은 Wine 의 대신 쓰는 글꼴보다 9% 쯤 넓다(9.75pt 는 13px, 폭이 8% 는다). 설명이 한 줄 더 길어져도 아래 것과 붙지 않는다
+            var body = typeof(SettingsPage).GetField("Body", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var normal = (Font)body.GetValue(null);
+            foreach (var points in new[] { 9f, 9.75f })
+                using (var wide = new Font(normal.FontFamily, points))
+                {
+                    body.SetValue(null, wide);
+                    try
+                    {
+                        dialog(SettingsTab.General, f =>
+                        {
+                            foreach (SettingsTab tab in Enum.GetValues(typeof(SettingsTab)))
+                            {
+                                f.Go(tab);
+                                if (tab == SettingsTab.Update) Call(page(f), "Tell", "새 버전", "내려받기는 브라우저에서 합니다.\n쪽핀을 종료하고 JjokPin.exe 를 새 파일로 덮어쓰세요. 메모는 그대로 남습니다. 메모는 그대로 남습니다.", Color.Black);
+                                var bad = Touching(page(f));
+                                Check("letters of " + points + " pt, nothing touches: " + tab, bad.Count == 0, string.Join(" / ", bad));
+                            }
+                        });
+                    }
+                    finally { body.SetValue(null, normal); }
+                }
 
             // 잠금 방식을 바꾸다 그만두면 창이 남는다
             dialog(SettingsTab.Lock, f =>

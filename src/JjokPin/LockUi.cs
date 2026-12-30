@@ -349,6 +349,11 @@ namespace JjokPin
     {
         public string Detail;
         static readonly Font Strong = new Font("Malgun Gothic", 10.5f, FontStyle.Bold);
+        const TextFormatFlags Wrap = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak;
+
+        /// <summary>설명이 한 줄에 다 들어가지 않을 때 더 필요한 높이.</summary>
+        public int More => Detail == null ? 0 :
+            TextRenderer.MeasureText(Detail, Font, new Size(Width - Menus.S(26), int.MaxValue), Wrap).Height - TextRenderer.MeasureText(Detail, Font, new Size(int.MaxValue, int.MaxValue), Wrap).Height;
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -364,7 +369,7 @@ namespace JjokPin
             const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
             var x = Menus.S(26);
             TextRenderer.DrawText(g, Text, Detail == null ? Font : Strong, new Point(x, Detail == null ? Menus.S(3) : 0), ForeColor, flags);
-            if (Detail != null) TextRenderer.DrawText(g, Detail, Font, new Point(x, Menus.S(23)), high ? ForeColor : Theme.Rgb(Theme.P.Muted), flags);
+            if (Detail != null) TextRenderer.DrawText(g, Detail, Font, new Rectangle(x, Menus.S(23), Width - x, Height - Menus.S(23)), high ? ForeColor : Theme.Rgb(Theme.P.Muted), Wrap);
         }
     }
 
