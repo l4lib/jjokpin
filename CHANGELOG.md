@@ -11,12 +11,28 @@
 - 설정 창을 하나로 모았습니다. 왼쪽에서 일반, 글꼴·모양, 단축키, 잠금, 업데이트, 정보를 고릅니다. 트레이 메뉴의 `글꼴…`은 `설정…` 안으로 옮겼습니다.
 - 트레이 아이콘에 마우스를 올리면 버전과 메모 수가 보입니다. 트레이 메뉴는 묶음으로 나누고, 정해 둔 단축키를 오른쪽에 보여 줍니다.
 - 업데이트 확인: 설정에서 단추를 누르면 GitHub에 가장 새 버전을 한 번 묻고, 새 버전이 있으면 바뀐 점과 내려받기 페이지를 브라우저로 열 수 있습니다. 단추를 누를 때 말고는 네트워크에 연결하지 않고, 스스로 내려받거나 바꾸지 않습니다.
-- 메모 메뉴의 `지금 잠그기`를 `이 메모 다시 잠그기`로 바꿨습니다. 트레이 메뉴의 `지금 잠그기`는 `쪽핀 잠그기`로 바뀌었습니다. 정해 둔 단축키는 그대로입니다.
+- 메모 메뉴의 `지금 잠그기`를 `이 메모 다시 잠그기`로 바꿨습니다. 트레이 메뉴의 `지금 잠그기`는 `쪽핀 잠그기`로 바뀌었습니다.
 - 저장하지 못해 메모를 다시 잠그지 못하면 까닭을 알려 줍니다.
 - 노트 목록이 새로 고쳐질 때 맨 위로 돌아가던 것을 고쳤습니다.
 - 항상 위에 고정한 메모가 삭제할지 묻는 상자를 가리던 것을 고쳤습니다.
 - 메모를 삭제할지 물을 때 메모 이름을 함께 보여 줍니다. 잠금 메모는 `잠긴 메모`나 별명만 보여 줍니다.
 - 화면이 작고 배율이 클 때 노트 목록 맨 아래의 안내 글이 보이지 않던 것을 고쳤습니다.
+
+### English
+- Right-clicking a note in the note list opens a menu. You can change the title, nickname, and color, lock or unlock the note, hide or show it again, and delete it. You can also open the menu using the Menu key or `Shift+F10`. Press `F2` to change the title, and press `Delete` to delete the note.
+- You can assign shortcuts to Show All, Hide All, Note List, and Lock JjokPin App. You can also delete shortcuts. It notifies you before saving if combinations overlap or if another program is using them.
+- Pin All to Top: Use the tray menu or shortcut to pin or unpin all notes to always be on top at once. Hidden notes remain hidden, and locked notes remain locked.
+- Lock JjokPin App: Hides all memos, note lists, and settings windows. You must enter the master password to display them again. This feature only obscures the screen. Unencrypted memo files can be opened directly from the folder. To protect the files as well, use `전체 잠그기` (Full Lock).
+- New lock setting: Locks the JjokPin app along with the memo when it is automatically locked. The default is Off.
+- All settings have been gathered into a single window. Item `글꼴…` (Font) from the tray menu has been moved into `설정…` (Settings).
+- Hovering your mouse over the tray icon displays the version and the number of notes. The tray menu shows the pre-set shortcuts.
+- Check for updates: Asks GitHub for the latest version only once when you press the button in Settings. JjokPin does not download or install updates automatically.
+- Item `지금 잠그기` (Lock now) in the Memo menu has been renamed to `이 메모 다시 잠그기` (Lock this memo again). Item `지금 잠그기` (Lock now) in the Tray menu has been renamed to `쪽핀 잠그기` (Lock JjokPin).
+- If you cannot lock the memo again because it was not saved, it will tell you the reason.
+- Fixed an issue where the notes list scrolled to the top when refreshed.
+- Fixed an issue where the delete confirmation window was hidden behind pinned memos.
+- The memo name is displayed in the deletion confirmation window. The title of a locked memo is not displayed.
+- Fixed an issue where the guide text at the bottom of the note list was not visible when the screen was small and the display scale was high.
 
 ## [1.1.0] - 2026-12-29
 

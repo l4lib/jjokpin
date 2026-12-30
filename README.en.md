@@ -52,11 +52,11 @@
 
 ## Get started
 
-1. Download `JjokPin-1.1.0.zip` from the [latest release](https://github.com/l4lib/jjokpin/releases/latest).
+1. Download `JjokPin-1.2.0.zip` from the [latest release](https://github.com/l4lib/jjokpin/releases/latest).
 2. Extract it to a folder where you can write files.
 3. Run `JjokPin.exe`. Do not run it from inside the archive.
 
-**Update from 1.0.0:** Close JjokPin and overwrite only `JjokPin.exe` with a new file. Leave the `JjokPinData` folder containing memos and settings as is.
+**Update from previous version:** Close JjokPin and overwrite only `JjokPin.exe` with a new file. Leave the `JjokPinData` folder containing memos and settings as is.
 
 **Supported systems:** Windows 10 version 1903 or later, or Windows 11, with .NET Framework 4.8.
 
@@ -73,13 +73,13 @@
 | Bold, italics, strikethrough | Select text and press `Ctrl+B`, `Ctrl+I`, `Ctrl+Shift+X`. Pressing again removes the formatting. |
 | Change Title | Double-click the top bar of the memo or select `제목 바꾸기…` (Change Title) from the `…` menu. If you leave it blank, the first line becomes the title again. |
 | Find or restore a note | Choose `노트 목록…` (Note list) from the tray menu |
-| Set the font and default size | Choose `글꼴…` (Font) from the tray menu |
+| Set the font and default size | Select `설정…` (Settings) from the tray menu, then select `글꼴·모양` (Fonts and styles). |
 | Hide a note | Click `×`. The note is not deleted. |
 | Show notes again | Double-click the tray icon or choose `모두 보이기` (Show all) from the tray menu |
 | Switch to the dark theme | Choose `어두운 테마` (Dark theme) from the tray menu |
 | Lock/Unlock a Memo | Select `이 메모 잠그기…` (Lock this memo…) from the memo’s `…` menu. To unlock, click the locked memo and enter the password. |
-| Choose a lock method | `설정…` (setting…) → `바꾸기…` (Change…) |
-| Immediately lock open memos | `지금 잠그기` (Lock now) |
+| Choose a lock method | Select `설정…` (Settings) from the tray menu, then select `잠금` (Lock). |
+| Immediately lock open memos | Select `이 메모 다시 잠그기` (Lock this memo again) from the `…` menu of the memo. In Full Lock, the name of this item is `모든 메모 다시 잠그기` (Relock all memos). |
 | Open settings or quit | Right-click the tray icon and choose `설정…` (Settings) or `종료` (Exit) |
 | Move or resize a note | Drag its top bar or window edge |
 | Delete a note | Choose `삭제` (Delete) in `…`. Its files move to the `trash` folder. |
@@ -103,7 +103,7 @@ When you write Markdown in a memo, it styles and displays the text immediately a
 
 ## Memo Lock
 
-Select a lock method in `설정…` (setting…) → `바꾸기…` (Change…). Both methods use a single master password.
+Select the lock method in `설정…` (Settings) → `잠금` (Lock). Both methods use a single master password.
 
 - **Disabled** (Default): Saves memos as a regular text file.
 - **Lock selected memos only**: Lock memos one by one from the `…` menu. Tapping a locked memo will prompt for a password and unlock only that memo.
@@ -114,7 +114,7 @@ Locked notes display only a lock icon instead of text, and appear as `잠긴 메
 **If the memo is automatically locked again**
 
 - When not in use for a set amount of time (1, 5, or 15 minutes, default 5 minutes). In the method of locking only selected memos, the time that memo is not used is measured, and in the method of locking the whole, the time that the computer is not used is measured.
-- When the user locks Windows, when the computer enters sleep mode, when closing the JjokPin program, or when pressing `지금 잠그기` (Lock now).
+- When the user locks Windows, when the computer enters sleep mode, when JjokPin is closed, when locking the memo again from the menu, or when `쪽핀 잠그기` (Lock JjokPin) is pressed.
 - In the lock only selected notes method, notes are locked even when you press `×` to hide them. In the lock all method, hidden notes are not locked so that they can be found again in the list.
 - If there are posts that failed to save, the memo is not locked to prevent loss. It is locked only when the save is successful.
 
@@ -206,7 +206,7 @@ The executable is unsigned, so Windows SmartScreen may show a warning. Confirm t
 To check the downloaded zip's SHA-256 checksum in PowerShell:
 
 ```powershell
-Get-FileHash .\JjokPin-1.1.0.zip
+Get-FileHash .\JjokPin-1.2.0.zip
 ```
 
 Compare the output with the SHA-256 value listed on the release page.
