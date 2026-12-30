@@ -1,0 +1,71 @@
+# 진짜 윈도우에서 빌드, 시험, 화면 찍기. windows-test 브랜치에 올렸을 때만 돈다(손으로 누르는 것은 이 파일이 main 에 있어야 된다. 다시 돌리려면 Re-run).
+# 비밀값을 쓰지 않고, 무엇도 올리거나 배포하지 않는다. 기록과 그림은 누구나 볼 수 있다. 시험 글은 모두 지어낸 것이다.
+name: windows
+on:
+  push:
+    branches: [windows-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  # 1.2.0 의 고장이 진짜 윈도우에서 다시 나오는지. 나오면 결과에 FAIL 로 적히고, 그래도 이 일은 끝난 것으로 본다
+  before:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    env: { DOTNET_CLI_TELEMETRY_OPTOUT: 1, DOTNET_NOLOGO: 1 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { dotnet-version: 8.0.x }
+      - name: 1.2.0 코드에 지금 시험을 붙여 빌드
+        run: |
+          git checkout 58abdad1fb10b9e5a77686a8254d6510db25e008 -- src
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build tests/WindowCheck -c Release
+          exit $LASTEXITCODE
+      - name: 화면과 설정 창 시험
+        run: |
+          ./tools/windows-check.ps1 -Label '1.2.0' -Parts shots, settings
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: windows-1.2.0, path: out, retention-days: 7 }
+
+  after:
+    runs-on: windows-2025
+    timeout-minutes: 19
+    env: { DOTNET_CLI_TELEMETRY_OPTOUT: 1, DOTNET_NOLOGO: 1 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { dotnet-version: 8.0.x }
+      - name: 빌드
+        run: |
+          dotnet build src/JjokPin -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build tests/WindowCheck -c Release
+          exit $LASTEXITCODE
+      # 창 시험은 키보드와 마우스를 함께 쓰므로 하나씩 돌린다
+      - name: 화면과 창 시험
+        run: |
+          ./tools/windows-check.ps1 -Label '이 브랜치' -Parts shots, settings, pin, shut, lock, list, keys, rest
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: windows-this-branch, path: out, retention-days: 7 }
+      # 시간이 모자라도 그림은 남게 올린 뒤에 돌린다
+      - name: 단위 시험
+        if: ${{ !cancelled() }}
+        run: dotnet test tests/JjokPin.Tests

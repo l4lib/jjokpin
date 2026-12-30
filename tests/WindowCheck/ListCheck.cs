@@ -77,7 +77,7 @@ static partial class WindowCheck
             if (rowsToo) Rows(app, store, dir, note);
             if (noticesToo)
             {
-                note(5).Location = new Point(900, 20); // 창 관리자가 없는 화면에서는 겹친 창이 앞으로 오지 않는다
+                note(5).Location = new Point(Math.Min(900, Screen.PrimaryScreen.WorkingArea.Width - 370), 20); // 창 관리자가 없는 화면에서는 겹친 창이 앞으로 오지 않는다
                 Pump(200);
                 Asked(First, () => Menu(note(5), "이 메모 잠그기"));
                 Notices(app, store, note);
