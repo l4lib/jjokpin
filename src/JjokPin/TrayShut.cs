@@ -100,9 +100,11 @@ namespace JjokPin
             if (!AppLocked) return;
             if (gate != null) { gate.Activate(); return; }
             Keyring keys = null;
-            using (gate = new PromptForm("쪽핀 풀기", "쪽핀이 잠겨 있습니다.", new[] { "마스터 암호" }, true, null, "풀기", v => (keys = vault.Unlock(v[0], Notes)) == null ? Wrong : null) { Icon = AppIcon })
+            var at = 0;
+            using (gate = new PromptForm("쪽핀 풀기", "쪽핀이 잠겨 있습니다.", new[] { "마스터 암호" }, true, null, "풀기", v => { keys = vault.Unlock(v[0], Notes); at = session.Locks; return keys == null ? Wrong : null; }) { Icon = AppIcon })
                 try { if (gate.ShowDialog() != DialogResult.OK) return; }
                 finally { gate = null; }
+            if (at != session.Locks) return; // 확인하는 동안 윈도우가 잠겼다
             settings.AppLocked = false;
             SaveSettings();
             RefreshTrayMenu();

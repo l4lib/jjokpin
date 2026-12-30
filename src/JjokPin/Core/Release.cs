@@ -28,7 +28,7 @@ namespace JjokPin.Core
                 var r = (Release)new DataContractJsonSerializer(typeof(Release)).ReadObject(json);
                 return r?.tag_name != null && Form.IsMatch(r.tag_name) ? r : null;
             }
-            catch (SerializationException) { return null; }
+            catch (Exception e) when (NoteStore.BadJson(e)) { return null; }
         }
 
         /// <summary>a 가 b 보다 새 판인지. 숫자가 같으면 사전 공개판(-rc.1)이 더 옛것이다.</summary>

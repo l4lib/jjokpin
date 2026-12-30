@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using JjokPin.Core;
@@ -241,6 +242,92 @@ public sealed class NoteStoreTests : IDisposable
         store.BeforeDisk = what => { if (what.StartsWith("write ")) throw Full(); };
         Assert.Throws<IOException>(() => store.MoveToTrash(note));
         Assert.Equal(new[] { "옛 글" }, Texts());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ChangedTitle_onFullDisk_staysWhereItIs(bool encrypted)
+    {
+        var store = Store();
+        var note = store.Create(Now);
+        note.Text = "글";
+        note.Title = "옛 제목";
+        store.Save(note);
+        if (encrypted) { var vault = new Vault(store, 10); vault.Lock(note, vault.Create("암호", LockMode.Selected)); }
+        store.BeforeDisk = what => { if (what.StartsWith("write ")) throw Full(); };
+        note.Title = "새 제목";
+        Assert.Throws<IOException>(() => store.MoveToTrash(note));
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(root, "notes")).Count(f => !f.EndsWith(".tmp")));
+        note.Title = "옛 제목"; // 바뀐 것이 없으면 꽉 찼어도 옮긴다
+        store.MoveToTrash(note);
+        Assert.Empty(Directory.GetFiles(Path.Combine(root, "notes"), "*" + (encrypted ? ".locked" : ".md")));
+    }
+
+    // ── 다른 프로그램이 쓰는 중인 파일 ──
+
+    [Theory]
+    [InlineData("b.md")]
+    [InlineData("b.json")]
+    public void FileInUse_isLeftOut_andTheOthersOpen(string busy)
+    {
+        foreach (var id in new[] { "a", "b", "c" }) { Put(id + ".md", NoteStore.Utf8.GetBytes("글 " + id)); File.WriteAllText(NotePath(id + ".json"), "{\"Color\":2,\"Title\":\"제목\"}"); }
+        var unread = new List<string>();
+        using (new FileStream(NotePath(busy), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var store = Store();
+            var notes = store.LoadAll(unread);
+            Assert.Equal(new[] { "a", "c" }, notes.Select(n => n.Id));
+            Assert.Equal(new[] { "b.md" }, unread);
+            Assert.Throws<IOException>(() => store.LoadAll());
+            foreach (var n in notes) store.Save(n);
+        }
+        var b = Store().LoadAll().Single(n => n.Id == "b");
+        Assert.Equal(("글 b", "제목", 2), (b.Text, b.Title, b.Meta.Color));
+    }
+
+    // 값 하나가 끝난 자리에서 잘리면 오류 없이 읽힌다. 읽은 만큼 쓰고, 다시 쓸 때 원본을 남긴다
+    [Fact]
+    public void LookCutAnywhere_isKeptAside()
+    {
+        var note = Store().Create(Now);
+        note.Text = "글"; note.Title = "제목"; note.Meta.Color = 3; note.Meta.X = 77;
+        Store().Save(note);
+        var json = NotePath(note.Id + ".json");
+        var whole = File.ReadAllBytes(json);
+        var kept = 0;
+        for (var n = 0; n < whole.Length; n++)
+        {
+            var cut = whole.Take(n).ToArray();
+            File.WriteAllBytes(json, cut);
+            var store = Store();
+            var again = store.LoadAll().Single();
+            if (again.Meta.Color == 3) kept++;
+            store.Save(again);
+            Assert.Equal(cut, File.ReadAllBytes(json + ".broken1"));
+            File.Delete(json + ".broken1");
+        }
+        Assert.True(kept > 0);
+        File.WriteAllBytes(json, whole);
+        var fine = Store();
+        fine.Save(fine.LoadAll().Single());
+        Assert.False(File.Exists(json + ".broken1"));
+    }
+
+    // 잘린 모양 파일을 따로 남기느라 잠근 메모의 제목이 읽히는 채로 남으면 안 된다
+    [Fact]
+    public void CutLook_neverLeavesTheTitleOfALockedNote()
+    {
+        foreach (var early in new[] { true, false })
+        {
+            Put("a.md", NoteStore.Utf8.GetBytes("글"));
+            if (early) File.WriteAllText(NotePath("a.json"), "{\"Title\":\"SECRET\",\"Color\":2");
+            var store = Store(); var note = store.LoadAll().Single(); var vault = new Vault(store, 10);
+            vault.Lock(note, vault.Create("암호", LockMode.Selected));
+            if (!early) { File.WriteAllText(NotePath("a.json"), "{\"Title\":\"SECRET\",\"Color\":2"); store = Store(); new Vault(store, 10); store.Save(store.LoadAll().Single()); }
+            foreach (var f in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) Assert.DoesNotContain("SECRET", File.ReadAllText(f));
+            Directory.Delete(root, true);
+        }
     }
 
     // ── 화면 배율 ──

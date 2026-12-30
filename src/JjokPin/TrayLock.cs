@@ -15,6 +15,8 @@ namespace JjokPin
         const string Forget = "암호를 잊으면 메모를 되찾을 수 없다는 것을 알고 있어요.";
         const string Broken = "파일이 깨져 열 수 없습니다. 백업한 파일이 있으면 되돌려 주세요. 이 파일은 지우지 않고 그대로 둡니다.";
 
+        const string Unread = "파일을 읽지 못했습니다. 다른 프로그램이 쓰고 있을 수 있으니 잠시 뒤에 다시 해 주세요.";
+
         readonly Vault vault;
         readonly LockSession session;
         readonly Timer autoLock = new Timer { Interval = 5000 };
@@ -167,7 +169,9 @@ namespace JjokPin
         public Keyring AskPassword(string title, string message)
         {
             Keyring keys = null;
-            return Prompt(title, message, new[] { "마스터 암호" }, null, "확인", v => (keys = vault.Unlock(v[0], Notes)) == null ? Wrong : null) ? keys : null;
+            var at = 0;
+            var ok = Prompt(title, message, new[] { "마스터 암호" }, null, "확인", v => { keys = vault.Unlock(v[0], Notes); at = session.Locks; return keys == null ? Wrong : null; });
+            return ok && at == session.Locks ? keys : null; // 확인하는 동안(1초쯤) 윈도우가 잠겼으면 취소한 것으로 본다
         }
 
         static string CheckNew(string first, string second) => Vault.Refuse(first) ?? (first == second ? null : "두 암호가 서로 다릅니다.");
@@ -229,9 +233,10 @@ namespace JjokPin
             {
                 keys = vault.Unlock(v[0], Notes);
                 var result = session.Open(form.Note, keys, v[0]);
-                return result == OpenResult.Ok ? null : result == OpenResult.Damaged ? Broken : Wrong;
+                return result == OpenResult.Ok ? null : result == OpenResult.Damaged ? Broken : result == OpenResult.Unreadable ? Unread : Wrong;
             });
             if (!ok) return;
+            if (session.Ring != null && keys != null) session.Ring = keys; // 멈췄던 암호 바꾸기를 이 암호로 마저 했을 수 있다
             var failed = keys == null ? new List<string>() : session.Finish(keys);
             form.ShowContent();
             if (!stay) form.BringUp();
@@ -359,12 +364,19 @@ namespace JjokPin
 
         static string Short(List<string> lines) => string.Join("\n", lines.Take(5)) + (lines.Count > 5 ? "\n… 외 " + (lines.Count - 5) + "개" : "");
 
+        bool toldOther;
+
         public void Report(List<string> failed, int stuck)
         {
             foreach (var f in forms) f.ShowContent();
             RefreshList();
             if (failed.Count > 0) Tell(null, "바꾸지 못한 메모가 " + failed.Count + "개 있습니다. 파일은 지우지 않고 그대로 두었습니다.\n\n" + Short(failed));
-            if (stuck > 0) Tell(null, "열지 못한 메모가 " + stuck + "개 있습니다. 깨졌거나 다른 암호로 잠긴 파일입니다. 그 메모를 누르면 암호를 따로 넣을 수 있습니다.");
+            if (vault.OtherPassword > 0 && !toldOther)
+            {
+                toldOther = true;
+                Tell(null, "암호를 바꾸다 멈춘 기록(lock.next)이 깨져서, 잠긴 메모 " + vault.OtherPassword + "개(휴지통 포함)가 다른 암호로 잠긴 채 남아 있습니다.\n그 메모를 누르고 바꾸려던 새 암호나 그 전 암호를 넣으면 열립니다.");
+            }
+            else if (stuck > 0) Tell(null, "열지 못한 메모가 " + stuck + "개 있습니다. 깨졌거나, 다른 암호로 잠겼거나, 다른 프로그램이 쓰고 있는 파일입니다. 그 메모를 누르면 암호를 따로 넣을 수 있습니다.");
         }
 
         // 설정 창에서 시작한 일이면 알림이 그 뒤에 숨지 않게 한다

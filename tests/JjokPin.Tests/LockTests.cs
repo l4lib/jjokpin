@@ -611,6 +611,191 @@ public sealed class LockTests : IDisposable
         }
     }
 
+    /// <summary>메모 셋과 휴지통의 하나를 잠그고, 둘째 메모까지 새 암호로 다시 잠근 뒤 꺼진 폴더.</summary>
+    void HalfChanged(LockMode mode)
+    {
+        root = NewRoot();
+        var s = Store(); var v = Open(s); var keys = v.Create(Old, mode);
+        var notes = Enumerable.Range(0, 3).Select(i => Add(s, Body(i))).ToList();
+        foreach (var n in notes) v.Lock(n, keys);
+        var gone = Add(s, Body(8)); v.Lock(gone, keys); s.MoveToTrash(gone);
+        var left = 2;
+        s.BeforeDisk = what => { if (what.StartsWith("write ") && what.Contains(".locked") && left-- == 0) throw new PowerCut(); };
+        List<string> skipped;
+        Assert.Throws<PowerCut>(() => v.ChangePassword(v.Unlock(Old), New, new Note[0], out skipped));
+    }
+
+    string Journal => Path.Combine(root, "lock.next");
+
+    // 기록의 앞 반쪽은 새 암호로, 뒤 반쪽은 옛 암호로 열린다. 반쪽만 깨졌으면 남은 쪽의 암호로 모두 맞춘다
+    [Theory]
+    [InlineData(LockMode.Selected)]
+    [InlineData(LockMode.All)]
+    public void HalfOfTheChangeRecordBroken_theOtherPasswordStillFinishesEverything(LockMode mode)
+    {
+        foreach (var oldHalf in new[] { false, true })
+            foreach (var at in new[] { 0, 8, 9, 12, 13, 20, 40, 60, 100, 130, 150, 200 }) // 표시, 종류, 횟수, 소금값, 키, 확인값, 글
+            {
+                HalfChanged(mode);
+                var data = File.ReadAllBytes(Journal);
+                data[at + (oldHalf ? data.Length / 2 : 0)] ^= 0xA5;
+                File.WriteAllBytes(Journal, data);
+                var good = oldHalf ? New : Old;
+                Recover(good, 3);
+                Assert.False(File.Exists(Journal));
+                Assert.Null(Open(Store()).Unlock(good == Old ? New : Old));
+                File.Move(Directory.GetFiles(Trash, "*.locked").Single(), Path.Combine(Notes, "zz.locked"));
+                Assert.Equal(Body(8), Recover(good, 4, i => Body(i == 3 ? 8 : i))[3].Text);
+            }
+    }
+
+    // 깨진 쪽의 암호를 넣었거나 기록이 다 깨졌다: lock.key 의 암호면 쪽핀은 열리고, 남은 메모가 있다고 알리며, 하나씩은 제 암호로 열린다
+    [Theory]
+    [InlineData(LockMode.Selected)]
+    [InlineData(LockMode.All)]
+    public void ChangeRecordBroken_oldPasswordOpensTheRest_andSaysSo(LockMode mode)
+    {
+        foreach (var kind in new[] { "old half", "all", "cut", "empty" })
+        {
+            HalfChanged(mode);
+            var data = File.ReadAllBytes(Journal);
+            if (kind == "old half") data[data.Length / 2 + 60] ^= 1;
+            if (kind == "all") data = new byte[data.Length];
+            File.WriteAllBytes(Journal, kind == "cut" ? data.Take(150).ToArray() : kind == "empty" ? new byte[0] : data);
+
+            var store = Store(); var vault = Open(store); var notes = store.LoadAll();
+            Assert.Null(vault.Unlock("틀린 암호예요"));
+            Assert.Equal(0, vault.OtherPassword);
+            var keys = vault.Unlock(Old);
+            Assert.NotNull(keys);
+            Assert.Equal(2, vault.OtherPassword);
+            var results = notes.ToDictionary(n => n, n => vault.Open(n, keys)); // 어느 둘이 먼저 바뀌었는지는 폴더의 순서에 달렸다
+            var others = notes.Where(n => results[n] == OpenResult.WrongPassword).ToList();
+            var mine = notes.Single(n => results[n] == OpenResult.Ok);
+            Assert.Equal(2, others.Count);
+            if (kind == "old half")
+            {
+                Assert.True(File.Exists(Journal));
+                Assert.NotNull(vault.Unlock(New, notes)); // 남은 반쪽으로 마저 한다
+                Assert.Equal(0, vault.OtherPassword);
+                mine.Text = "이어서"; store.Save(mine);
+                Recover(New, 3, i => i == notes.IndexOf(mine) ? "이어서" : Body(i));
+                continue;
+            }
+            Assert.All(others, n => Assert.Equal(OpenResult.Ok, vault.Open(n, keys, New)));
+            Assert.Equal(Enumerable.Range(0, 3).Select(Body), notes.Select(n => n.Text));
+            // 그 상태로 다른 일을 해도 막히지 않는다
+            List<string> skipped;
+            Assert.NotNull(vault.ChangePassword(keys, "또 다른 암호예요", notes, out skipped));
+            Assert.Equal(2, skipped.Count);
+            Assert.False(File.Exists(Journal));
+        }
+    }
+
+    [Fact]
+    public void FinishedChangeWithABrokenRecord_opensQuietly()
+    {
+        foreach (var at in new[] { 0, 13, 60, 221, 234, 300 })
+        {
+            root = NewRoot();
+            var s = Store(); var v = Open(s); var keys = v.Create(Old, LockMode.Selected);
+            var note = Add(s, Body(0)); v.Lock(note, keys);
+            s.BeforeDisk = what => { if (what == "delete lock.next") throw new PowerCut(); };
+            List<string> skipped;
+            Assert.Throws<PowerCut>(() => v.ChangePassword(keys, New, new[] { note }, out skipped));
+            var data = File.ReadAllBytes(Journal); data[at] ^= 0xA5; File.WriteAllBytes(Journal, data);
+            var again = Open(Store());
+            Assert.NotNull(again.Unlock(New));
+            Assert.Equal(0, again.OtherPassword);
+            Assert.False(File.Exists(Journal));
+            Recover(New, 1);
+        }
+    }
+
+    // 바꾸기는 끝났고 기록만 깨진 채 남았다: 옛 암호로 되돌아가면 새 암호가 안 된다
+    [Fact]
+    public void FinishedChangeWithABrokenRecord_doesNotGoBackToTheOldPassword()
+    {
+        foreach (var at in new[] { 0, 13, 20, 28, 60, 221, 234 })
+        {
+            root = NewRoot();
+            var s = Store(); var v = Open(s); var keys = v.Create(Old, LockMode.Selected);
+            var note = Add(s, Body(0)); v.Lock(note, keys);
+            s.BeforeDisk = what => { if (what == "delete lock.next") throw new PowerCut(); };
+            List<string> skipped;
+            Assert.Throws<PowerCut>(() => v.ChangePassword(keys, New, new[] { note }, out skipped));
+            var data = File.ReadAllBytes(Journal); data[at] ^= 0xA5; File.WriteAllBytes(Journal, data);
+            Assert.Null(Open(Store()).Unlock(Old));
+            Recover(New, 1);
+        }
+    }
+
+    // ── 켤 때 읽지 못한 메모가 있는 채로 암호를 넣는다 ──
+
+    static FileStream Hold(string path) => new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    [Fact]
+    public void AnotherFileInUse_theRescuedNoteStillComesUp()
+    {
+        root = NewRoot();
+        var s = Store(); var v = Open(s); var keys = v.Create(Old, LockMode.All);
+        var a = Add(s, Body(0)); v.Lock(a, keys);
+        var b = Add(s, Body(1));
+        File.WriteAllText(Path.Combine(Notes, a.Id + ".md.tmp"), Body(2));
+        using (Hold(Path.Combine(Notes, b.Id + ".md")))
+        {
+            var store = Store(); var vault = Open(store); var unread = new List<string>();
+            var notes = store.LoadAll(unread);
+            Assert.Equal(new[] { b.Id + ".md" }, unread);
+            var ring = vault.Unlock(Old, notes);
+            Assert.Empty(vault.Finish(ring, notes));
+            Assert.Equal(2, notes.Count);
+            Assert.All(notes, n => Assert.Equal(OpenResult.Ok, vault.Open(n, ring)));
+            Assert.Equal(new[] { Body(0), Body(2) }, notes.Select(n => n.Text).OrderBy(t => t, StringComparer.Ordinal));
+        }
+        Assert.Equal(Body(1), File.ReadAllText(Path.Combine(Notes, b.Id + ".md")));
+    }
+
+    // 나눈 메모 자신을 읽지 못하면 이름을 알리고, 다시 켜면 보인다. 다른 파일이면 나눈 메모는 바로 보인다
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SplitNote_whileAFileIsInUse(bool itself)
+    {
+        root = NewRoot();
+        var s = Store(); var v = Open(s); var keys = v.Create(Old, LockMode.Selected);
+        var a = Add(s, Body(0)); v.Lock(a, keys);
+        var b = Add(s, Body(1));
+        File.WriteAllText(Path.Combine(Notes, a.Id + ".md"), Body(2)); // 잠긴 것과 다른 글
+        var store = Store(); var vault = Open(store); var notes = store.LoadAll();
+        var ring = vault.Unlock(Old, notes);
+        FileStream held = itself ? null : Hold(Path.Combine(Notes, b.Id + ".md"));
+        List<string> failed;
+        // 나눈 파일이 생기자마자 다른 프로그램이 그 모양 파일을 잡는다
+        store.BeforeDisk = what => { if (itself && held == null && what.StartsWith("move ")) held = Hold(Directory.GetFiles(Notes, "*.json").Single(f => !File.Exists(Path.ChangeExtension(f, ".md")) && !File.Exists(Path.ChangeExtension(f, ".locked")))); };
+        try { failed = vault.Finish(ring, notes); }
+        finally { held?.Dispose(); }
+        Assert.NotNull(held);
+        if (itself) { Assert.Contains("다시 켜면", Assert.Single(failed)); Assert.Equal(2, notes.Count); }
+        else { Assert.Empty(failed); Assert.Equal(3, notes.Count); }
+        Assert.Contains(Body(2), Store().LoadAll().Select(n => n.Text));
+    }
+
+    [Fact]
+    public void LockedNoteWithACutLook_leavesNoReadableTitle_evenIfItWasInUseAtStart()
+    {
+        root = NewRoot();
+        var s = Store(); var v = Open(s); var keys = v.Create(Old, LockMode.Selected);
+        var a = Add(s, Body(0)); v.Lock(a, keys);
+        var look = Path.Combine(Notes, a.Id + ".json");
+        File.WriteAllText(look, "{\"Title\":\"비밀 제목\",\"X\":5");
+        var store = Store();
+        using (Hold(look)) Open(store);
+        var note = store.LoadAll().Single();
+        store.Save(note, false);
+        Assert.DoesNotContain(Directory.GetFiles(Notes), f => File.ReadAllText(f).Contains("비밀 제목"));
+    }
+
     // lock.key 의 소금값이 기록의 새 암호 쪽과 같으면 바꾸기는 끝난 것이다
     bool IsNewKeyFile()
     {
@@ -1301,6 +1486,33 @@ public sealed class LockTests : IDisposable
         session.SetMode(LockMode.All);
         Assert.Null(session.Ring);
         StillLocked(view, LockMode.All);
+    }
+
+    [Fact]
+    public void FileUsedByAnotherProgram_isNotCalledDamaged()
+    {
+        FakeView view;
+        var session = Session(LockMode.Selected, out view);
+        var note = view.All[0];
+        var path = Path.Combine(Notes, note.Id + ".locked");
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Equal(OpenResult.Unreadable, session.Open(note, null, Old));
+        Assert.Equal(OpenResult.Ok, session.Open(note, null, Old));
+        view.Vault.Close(note);
+        File.WriteAllBytes(path, File.ReadAllBytes(path).Take(100).ToArray());
+        Assert.Equal(OpenResult.Damaged, session.Open(note, null, Old));
+    }
+
+    [Fact]
+    public void TurnOff_saysWhyWhenALockedNoteWasNotRead()
+    {
+        var store = Store(); var vault = Open(store);
+        var notes = Enumerable.Range(0, 2).Select(i => Add(store, Body(i))).ToList();
+        var keys = vault.Create(Old, LockMode.Selected);
+        foreach (var n in notes) vault.Lock(n, keys);
+        Assert.Single(vault.TurnOff(keys, notes.Take(1)));
+        Assert.Equal(LockMode.Selected, Open(Store()).Mode);
+        Recover(Old, 2);
     }
 
     [Theory]
