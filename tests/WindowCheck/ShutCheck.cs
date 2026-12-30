@@ -170,9 +170,11 @@ static partial class WindowCheck
                 open();
                 settings.AppLockTold = true;
 
+                Console.WriteLine("NOTE opened again [front: " + Front() + "]" + Order());
+
                 // 메모별로 잠근 것
-                Asked(Enter, () => Menu(forms[1], "이 메모 잠그기"));
-                Asked(Enter, () => Menu(forms[2], "이 메모 잠그기"));
+                foreach (var f in new[] { forms[1], forms[2] })
+                    Check("a note locked by its menu", Asked(Enter, () => Menu(f, "이 메모 잠그기")) == 1 && f.Note.Sealed);
                 Asked(Enter, () => { forms[1].BringUp(); forms[1].BringToFront(); Pump(100); Click(Middle(Field<Control>(forms[1], "locked"))); });
                 Check("one of two is open", !forms[1].Note.Sealed && forms[2].Note.Sealed);
                 lockApp();

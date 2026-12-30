@@ -34,6 +34,32 @@ static partial class WindowCheck
         Application.Run(form);
     }
 
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, int flags);
+
+    // 윈도우가 하는 일을 적기만 한다: 주인 창이 있는 창의 항상 위를 바꾸면 다른 쪽도 바뀌는지. 앞은 주인, 뒤는 딸린 창
+    static void Owners()
+    {
+        foreach (var flags in new[] { 0x13, 0x213 })
+            foreach (var which in new[] { "owner", "owned" })
+                foreach (var up in new[] { false, true })
+                    using (var owner = new Form { Text = "owner", ShowInTaskbar = false })
+                    using (var owned = new Form { Text = "owned", ShowInTaskbar = false })
+                    {
+                        owner.Show();
+                        owned.Show(owner);
+                        foreach (var f in new[] { owner, owned }) SetWindowPos(f.Handle, (IntPtr)(up ? -2 : -1), 0, 0, 0, 0, flags);
+                        Pump(50);
+                        Func<string> state = () => ReallyOnTop(owner.Handle) + "," + ReallyOnTop(owned.Handle);
+                        var before = state();
+                        SetWindowPos((which == "owner" ? owner : owned).Handle, (IntPtr)(up ? -1 : -2), 0, 0, 0, 0, flags);
+                        Pump(50);
+                        Console.WriteLine("NOTE flags " + flags.ToString("x") + ", " + which + (up ? " to top" : " no longer on top") + ": " + before + " -> " + state());
+                    }
+    }
+
+    // 메모에 적힌 고정과 윈도우가 아는 것이 다른 메모
+    static string Unlike(NoteForm[] notes) => string.Join(" ", notes.Where(f => f.IsHandleCreated && ReallyOnTop(f.Handle) != f.Note.Meta.TopMost).Select(f => f.Note.Id));
+
     static void Pins()
     {
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-pin-" + Guid.NewGuid().ToString("N"));
@@ -85,10 +111,11 @@ static partial class WindowCheck
                     other.Activate();
                     typing.Focus();
                     Pump(200);
+                    Check("order before the hotkey", Above(n[0], n[1]) && Above(n[0], n[2]) && Above(n[1], n[2]) == between);
                     hotkey();
                     Check("hotkey: all unpinned, also the hidden one", n.All(f => !f.Note.Meta.TopMost && !OnTop(f)) && !n[3].Visible && item.Text == "모두 위에 고정", item.Text);
                     Type("a");
-                    Check("the keyboard stayed in the other window", GetForegroundWindow() == other.Handle && typing.Text == "a", typing.Text);
+                    Check("the keyboard stayed in the other window", GetForegroundWindow() == other.Handle && typing.Text == "a", "other '" + typing.Text + "', notes " + string.Join(" ", n.Select(f => "'" + Field<NoteEditor>(f, "box").Text + "'")));
                     hotkey();
                     Type("b");
                     Check("pinning: stayed as well", n.All(f => f.Note.Meta.TopMost) && GetForegroundWindow() == other.Handle && typing.Text == "ab", typing.Text);
@@ -162,6 +189,7 @@ static partial class WindowCheck
                         press();
                         Check("settings open: the notes do not cover it", n.Take(3).All(f => up(f) && Above(form, f)));
                         press();
+                        Check("  unpinned: windows agrees", Unlike(n) == "" && ReallyOnTop(form.Handle), Unlike(n));
                         Check("  nor when unpinned", n.Take(3).All(f => !OnTop(f) && Above(form, f)));
                         press();
                         // 브라우저를 열지 못했을 때. 이때는 설정 창이 고정한 메모 뒤로 내려가 있다
@@ -176,6 +204,7 @@ static partial class WindowCheck
                                 told++;
                                 var box = FindWindow("#32770", "쪽핀");
                                 Check("no browser: the box is before the pinned notes", box != IntPtr.Zero && n.Take(3).All(f => up(f) && Before(box, f.Handle)));
+                                Check("  windows agrees", Unlike(n) == "", Unlike(n));
                                 Check("  and can be clicked", box != IntPtr.Zero && GetAncestor(WindowFromPoint(Middle(box)), 2) == box);
                                 Key(Keys.Escape);
                             };
@@ -184,6 +213,7 @@ static partial class WindowCheck
                         }
                         Pump(200);
                         Check("  closed: settings are before the notes again", told == 1 && FindWindow("#32770", "쪽핀") == IntPtr.Zero && OnTop(form) && n.Take(3).All(f => Above(form, f)));
+                        Check("  closed: windows agrees", Unlike(n) == "", Unlike(n));
                         n[0].Bounds = place;
                         form.DialogResult = DialogResult.Cancel;
                     };

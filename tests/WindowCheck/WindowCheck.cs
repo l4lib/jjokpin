@@ -16,7 +16,61 @@ static partial class WindowCheck
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
 
     static int failed;
-    static void Check(string name, bool ok, string more = "") { if (!ok) failed++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name + " " + more + (ok ? "" : " [front: " + Front() + "]")); }
+    static readonly Stopwatch clock = Stopwatch.StartNew();
+    static long checkedAt;
+
+    // 다른 프로그램 노릇: 화면을 넓게 덮은 보통 창
+    static void Desk() => Application.Run(new Form { Text = "desk", StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(52, 53), Size = new System.Drawing.Size(972, 627), BackColor = System.Drawing.Color.Black });
+
+    // 60초 동안 아무 결과가 없으면 멈춘 자리를 적고 끝낸다
+    static void Watch(Thread main)
+    {
+        new Thread(() =>
+        {
+            while (clock.ElapsedMilliseconds - Interlocked.Read(ref checkedAt) < 60000) Thread.Sleep(500);
+            Console.WriteLine("FAIL stopped for 60 s");
+            // 멈춘 스레드의 창에 이름을 물으면 같이 멈출 수 있으므로 하나씩 5초만 기다린다
+            foreach (var step in new Action[]
+            {
+                () => Screenshot("stopped"),
+                () => Console.WriteLine("  windows:" + Order()),
+                () => Console.WriteLine("  front: " + Front()),
+#pragma warning disable 618
+                () => { main.Suspend(); Console.WriteLine(new StackTrace(main, false)); },
+#pragma warning restore 618
+            })
+            {
+                var one = new Thread(() => { try { step(); } catch (Exception e) { Console.WriteLine("  " + e.Message); } }) { IsBackground = true };
+                one.Start();
+                if (!one.Join(5000)) Console.WriteLine("  no answer");
+            }
+            Process.GetCurrentProcess().Kill();
+        }) { IsBackground = true }.Start();
+    }
+    static void Check(string name, bool ok, string more = "") { if (!ok) failed++; Interlocked.Exchange(ref checkedAt, clock.ElapsedMilliseconds); Console.WriteLine((ok ? "PASS " : "FAIL ") + (clock.ElapsedMilliseconds / 1000) + "s " + name + " " + more + (ok ? "" : " [front: " + Front() + "]" + Order())); }
+
+    [DllImport("user32.dll")] static extern bool EnumWindows(EachWindow each, IntPtr data);
+    static bool ReallyOnTop(IntPtr h) => (GetWindowLong(h, -20) & 8) != 0; // WS_EX_TOPMOST
+
+    // 앞에서부터 보이는 창과 우리 폼(숨긴 것도). * 은 윈도우가 아는 항상 위, <는 주인 창. 다른 프로그램의 창은 종류만
+    static string Order()
+    {
+        var text = new System.Text.StringBuilder();
+        EnumWindows((h, d) =>
+        {
+            GetWindowThreadProcessId(h, out var process);
+            var ours = process == Process.GetCurrentProcess().Id;
+            var form = ours ? Control.FromHandle(h) as Form : null;
+            if (form == null && !IsWindowVisible(h)) return true;
+            var kind = new System.Text.StringBuilder(100);
+            GetClassName(h, kind, 100);
+            var owner = GetWindow(h, 4);
+            text.Append("\n       ").Append(ReallyOnTop(h) ? "* " : "  ").Append(form != null ? "'" + form.Text + "' " + form.GetType().Name : ours ? "ours " + kind : "another program " + kind)
+                .Append(IsWindowVisible(h) ? "" : " hidden").Append(owner == IntPtr.Zero ? "" : " < " + ((Control.FromHandle(owner) as Form)?.Text ?? "a window without a form"));
+            return true;
+        }, IntPtr.Zero);
+        return text.ToString();
+    }
 
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr hWnd, out int process);
 
@@ -219,6 +273,11 @@ static partial class WindowCheck
         var part = args.FirstOrDefault();
         if (part == "shots") { Shots(args[1]); Console.WriteLine("failed " + failed); return failed; } // 그림만: shots <폴더>
         if (part == "typist") { Typist(args[1]); return 0; }
+        if (part == "desk") { Desk(); return 0; }
+        Watch(Thread.CurrentThread);
+        // 시험이 던진 오류도 윈도우의 오류 창으로 가면 멈춘 것처럼 보인다
+        AppDomain.CurrentDomain.UnhandledException += (s, e) => { Console.WriteLine("FAIL exception " + e.ExceptionObject + Order()); Screenshot("exception"); Environment.Exit(failed + 1); };
+        if (part == "owner") Owners();
         if (part == null || part == "lock") Locks();
         if (part == null || part == "shut") Shuts();
         if (part == null || part == "settings") Settles();
