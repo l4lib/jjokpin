@@ -548,7 +548,7 @@ namespace JjokPin
         {
             if (app.AppLocked) return;
             if (!always && !app.Shut(Note) && Note.Text.Trim().Length == 0 ||
-                MessageBox.Show(by, "‘" + NoteList.WindowTitle(Note, app.Reveal) + "’ 메모를 삭제할까요?\n지운 메모는 trash 폴더에 남아요.", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                Desktop.Message(by, "‘" + NoteList.WindowTitle(Note, app.Reveal) + "’ 메모를 삭제할까요?\n지운 메모는 trash 폴더에 남아요.", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 if (!discarded) app.Delete(this, by);
         }
 

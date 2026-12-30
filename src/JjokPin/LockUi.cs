@@ -152,18 +152,26 @@ namespace JjokPin
         /// <summary>대화창은 닫으라고 해도 하던 일이 끝나야 사라지므로 먼저 감춘다.</summary>
         public static void HideAtOnce(Form form) { if (form.IsHandleCreated) ShowWindow(form.Handle, 0); }
 
-        /// <summary>떠 있는 알림 상자를 감추고, 아니요나 취소를 누른 것으로 닫는다.</summary>
-        public static void CloseMessages() => EnumThreadWindows(GetCurrentThreadId(), (h, data) =>
+        /// <summary>묻거나 알리는 상자. 항상 위에 고정한 메모에 가리면 메모도 상자도 누를 수 없으므로 상자도 항상 위로 띄운다.</summary>
+        public static DialogResult Message(IWin32Window owner, string text, MessageBoxButtons buttons, MessageBoxIcon icon, MessageBoxDefaultButton standard = MessageBoxDefaultButton.Button1) =>
+            MessageBox.Show(owner, text, "쪽핀", buttons, icon, standard, (MessageBoxOptions)0x40000); // MB_TOPMOST
+
+        static void Messages(Action<IntPtr> act) => EnumThreadWindows(GetCurrentThreadId(), (h, data) =>
         {
             var name = new System.Text.StringBuilder(16);
             GetClassName(h, name, name.Capacity);
-            if (name.ToString() != "#32770") return true;
+            if (name.ToString() == "#32770") act(h);
+            return true;
+        }, IntPtr.Zero);
+
+        /// <summary>떠 있는 알림 상자를 감추고, 아니요나 취소를 누른 것으로 닫는다.</summary>
+        public static void CloseMessages() => Messages(h =>
+        {
             ShowWindow(h, 0);
             const int no = 7, cancel = 2, ok = 1;
             var press = new[] { no, cancel, ok }.FirstOrDefault(id => GetDlgItem(h, id) != IntPtr.Zero);
             PostMessage(h, 0x111, (IntPtr)press, IntPtr.Zero); // WM_COMMAND
-            return true;
-        }, IntPtr.Zero);
+        });
 
         /// <summary>창을 가리지 못했을 때 한 번만 부른다.</summary>
         public static Action HideFailed;
@@ -198,6 +206,7 @@ namespace JjokPin
                 SetWindowPos(form.Handle, front?.Handle ?? (IntPtr)(form.TopMost ? -1 : 0), 0, 0, 0, 0, 0x213);
                 front = form;
             }
+            Messages(h => SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x213)); // 떠 있는 물음 상자는 그대로 맨 앞
         }
 
         /// <summary>설정을 켤 때 이 컴퓨터에서 되는지 바로 해 본다.</summary>

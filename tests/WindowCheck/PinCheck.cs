@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -10,6 +11,14 @@ using JjokPin.Core;
 /// <summary>모두 위에 고정, 모두 고정 해제. 0~2 는 보이는 메모, 3 은 켤 때부터 숨긴 메모, 1 은 잠근 메모.</summary>
 static partial class WindowCheck
 {
+    struct Edges { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out Edges r);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hWnd, uint how);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    static bool Before(IntPtr a, IntPtr b) { for (var w = GetWindow(a, 2); w != IntPtr.Zero; w = GetWindow(w, 2)) if (w == b) return true; return false; }
+    static Point Middle(IntPtr h) { GetWindowRect(h, out var r); return new Point((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2); }
+
     static void Pins()
     {
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-pin-" + Guid.NewGuid().ToString("N"));
@@ -70,6 +79,47 @@ static partial class WindowCheck
                     Check("pinning: stayed as well", n.All(f => f.Note.Meta.TopMost) && GetForegroundWindow() == other.Handle && typing.Text == "ab", typing.Text);
                     Check("still in order", Above(n[0], n[1]) && Above(n[0], n[2]) && Above(n[1], n[2]) == between);
                 }
+                // 노트 목록에서 묻는 상자. 고정한 메모가 화면 가운데를 덮고 있다
+                Call(app, "OpenList");
+                Pump(200);
+                var list = Field<ListForm>(app, "list");
+                var bounds = n[0].Bounds;
+                n[0].Bounds = new Rectangle(370, 200, 700, 500);
+                var asked = 0;
+                using (var once = new System.Windows.Forms.Timer { Interval = 500 })
+                {
+                    once.Tick += (s, e) =>
+                    {
+                        once.Stop();
+                        var box = FindWindow("#32770", "쪽핀");
+                        asked++;
+                        Check("asked from the list: the box is before the pinned notes", box != IntPtr.Zero && n.Take(3).All(f => Before(box, f.Handle) && OnTop(f)));
+                        Check("  and can be clicked", GetAncestor(WindowFromPoint(Middle(box)), 2) == box);
+                        hotkey();
+                        Check("  still when unpinned", n.All(f => !f.TopMost) && n.Take(3).All(f => Before(box, f.Handle)));
+                        hotkey();
+                        Check("  and pinned again", n.Take(3).All(f => OnTop(f) && Before(box, f.Handle)) && GetAncestor(WindowFromPoint(Middle(box)), 2) == box);
+                        Key(Keys.Escape);
+                    };
+                    once.Start();
+                    n[0].AskDelete(list, true);
+                }
+                Check("answered no: nothing deleted, the list is not pinned", asked == 1 && Forms(app).Count == 4 && !OnTop(list) && FindWindow("#32770", "쪽핀") == IntPtr.Zero);
+                n[0].Bounds = bounds;
+
+                // 다른 프로그램 뒤에 있는 목록. 우리 창 목록에 없는 창이어야 한다
+                var program = new NativeWindow();
+                program.CreateHandle(new CreateParams { Caption = "program", X = 200, Y = 150, Width = 900, Height = 600, Style = 0x10CF0000 });
+                SetForegroundWindow(program.Handle);
+                Pump(300);
+                Check("another program is before the list", Before(program.Handle, list.Handle));
+                hotkey();
+                Check("unpinned: the list stays behind it", n.All(f => !f.TopMost) && Before(program.Handle, list.Handle) && n.Take(3).All(f => Before(f.Handle, program.Handle)));
+                hotkey();
+                Check("pinned: as well", n.Take(3).All(OnTop) && Before(program.Handle, list.Handle));
+                program.DestroyHandle();
+                list.Close();
+
                 n[2].SetTopMost(false);
                 Check("one unpinned by hand: says pin all again", item.Text == "모두 위에 고정");
 

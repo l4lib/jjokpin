@@ -42,7 +42,7 @@ namespace JjokPin
             else if (!settings.AppLockTold && vault.Mode != LockMode.All)
             {
                 telling = true;
-                try { if (MessageBox.Show(Settling, OnlyScreen + "\n\n쪽핀을 잠글까요?", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return; }
+                try { if (Desktop.Message(Settling, OnlyScreen + "\n\n쪽핀을 잠글까요?", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return; }
                 finally { telling = false; }
             }
             settings.AppLockTold = true;

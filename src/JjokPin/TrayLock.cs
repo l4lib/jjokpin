@@ -373,10 +373,10 @@ namespace JjokPin
         void Tell(Form owner, string text)
         {
             if (AppLocked) held.Add(text); // 풀었을 때 알린다
-            else MessageBox.Show(owner ?? Settling, text, "쪽핀", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else Desktop.Message(owner ?? Settling, text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         bool Sure(Form owner, string text) => !AppLocked &&
-            MessageBox.Show(owner ?? Settling, text, "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            Desktop.Message(owner ?? Settling, text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
 }

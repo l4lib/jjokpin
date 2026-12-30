@@ -188,7 +188,8 @@ namespace JjokPin
             var order = Desktop.FrontToBack(Application.OpenForms.Cast<Form>().Where(f => !(f is NoteForm)).Concat(forms));
             foreach (var f in forms) f.SetTopMost(on, true);
             // 고정을 바꾼 창은 맨 앞으로 나오므로 겹친 순서를 되돌린다. 설정이나 암호 창이 떠 있으면 메모를 누를 수 없으니 그 창이 앞이다
-            Desktop.Stack(order.Where(f => f.TopMost == on).OrderBy(f => on && f is NoteForm));
+            // 노트 목록은 고정한 메모보다 늘 뒤에 있으므로 건드리지 않는다(다른 프로그램 앞으로 나오지 않게)
+            Desktop.Stack(order.Where(f => f.TopMost == on && !(f is ListForm)).OrderBy(f => on && f is NoteForm));
             RefreshStatus();
         }
 
@@ -285,8 +286,8 @@ namespace JjokPin
 
         void Quit()
         {
-            if (!SaveAll() && MessageBox.Show("저장하지 못한 메모가 있습니다. 지금 끝내면 그 내용이 사라집니다.\n그래도 종료할까요?",
-                    "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            if (!SaveAll() && Desktop.Message(null, "저장하지 못한 메모가 있습니다. 지금 끝내면 그 내용이 사라집니다.\n그래도 종료할까요?",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
             ExitThread();
         }
