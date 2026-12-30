@@ -281,22 +281,20 @@ static partial class WindowCheck
         var keys = Field<HotkeyWindow>(app, "hotkeys");
         Func<bool[]> live = () => settings.Hotkeys.Select(h => { HotkeyCombo c; return HotkeyCombo.TryParse(h, out c) && !keys.Free(c); }).ToArray();
         Check("start: only the new note key", string.Join(",", settings.Hotkeys) == "Ctrl+Alt+N,,,," && live()[0]);
-        Action<Action<HotkeyForm, TextBox[], Label>> dialog = act =>
+        Action<Action<SettingsForm, TextBox[], Label>> dialog = act =>
         {
-            keys.Unregister(); // 설정 창이 떠 있는 동안과 같다
             using (var once = new System.Windows.Forms.Timer { Interval = 300 })
             {
                 once.Tick += (s, e) =>
                 {
-                    var form = Application.OpenForms.OfType<HotkeyForm>().FirstOrDefault();
+                    var form = Application.OpenForms.OfType<SettingsForm>().FirstOrDefault();
                     if (form == null) return;
                     once.Stop();
-                    act(form, Field<TextBox[]>(form, "boxes"), Field<Label>(form, "error"));
+                    act(form, Field<TextBox[]>(form.Hotkeys, "boxes"), Field<Label>(form.Hotkeys, "error"));
                 };
                 once.Start();
-                Call(app, "OpenHotkeys", (Form)null);
+                Call(app, "OpenSettings", SettingsTab.Hotkeys);
             }
-            Call(app, "RegisterHotkeys");
         };
         dialog((form, box, error) =>
         {

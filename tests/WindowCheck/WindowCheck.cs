@@ -197,10 +197,11 @@ static partial class WindowCheck
     {
         Application.EnableVisualStyles();
         Console.OutputEncoding = System.Text.Encoding.UTF8;
-        // 인자 lock 은 잠그기만, list 는 목록 메뉴만, keys 는 다시 잠그기 알림과 단축키만, shut 은 쪽핀 잠금만, rest 는 나머지만. 없으면 모두
+        // 인자 lock 은 잠그기만, list 는 목록 메뉴만, keys 는 다시 잠그기 알림과 단축키만, shut 은 쪽핀 잠금만, settings 는 트레이 메뉴와 설정만, rest 는 나머지만. 없으면 모두
         var part = args.FirstOrDefault();
         if (part == null || part == "lock") Locks();
         if (part == null || part == "shut") Shuts();
+        if (part == null || part == "settings") Settles();
         if (part == null || part == "list" || part == "keys") Lists(part != "keys", part != "list");
         if (part != null && part != "rest") { Console.WriteLine("failed " + failed); return failed; }
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-window-" + Guid.NewGuid().ToString("N"));

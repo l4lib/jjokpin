@@ -29,6 +29,8 @@ namespace JjokPin
         public float NormalFont => settings.FontSize;
         ListForm list;
         readonly ToolStripMenuItem unlockApp, quit;
+        readonly ToolStripLabel status = Menus.Heading("쪽핀");
+        readonly ToolStripMenuItem[] keyed; // Settings.HotkeyNames 와 같은 순서
 
         public TrayApp(NoteStore store, EventWaitHandle showSignal)
         {
@@ -44,31 +46,45 @@ namespace JjokPin
             var forceHandle = ui.Handle;
 
             var menu = new ContextMenuStrip();
-            var dark = Menus.Item("어두운 테마", (s, e) => SetTheme(!Theme.Dark));
+            var dark = Menus.Item("어두운 테마", (s, e) => { if (Settling != null) OpenSettings(SettingsTab.Look); else SetTheme(!Theme.Dark); });
             unlockApp = Menus.Item("쪽핀 풀기…", (s, e) => UnlockApp());
             quit = Menus.Item("종료", (s, e) => Quit());
-            menu.Items.AddRange(new ToolStripItem[]
+            status.Tag = new StatusDot();
+            keyed = new[]
             {
-                Menus.Heading("쪽핀"), new ToolStripSeparator(),
                 Menus.Item("새 메모", (s, e) => NewNote()),
                 Menus.Item("모두 보이기", (s, e) => ShowAll()),
                 Menus.Item("모두 숨기기", (s, e) => HideAll()),
                 Menus.Item("노트 목록…", (s, e) => OpenList()),
                 Menus.Item("쪽핀 잠그기", (s, e) => LockAppByHand()),
+            };
+            foreach (var item in keyed) item.Tag = new MenuValue();
+            var options = Menus.Item("설정…", (s, e) => OpenSettings(SettingsTab.General));
+            menu.Items.AddRange(new ToolStripItem[] { status, new ToolStripSeparator() });
+            menu.Items.AddRange(keyed);
+            menu.Items.AddRange(new ToolStripItem[]
+            {
                 new ToolStripSeparator(),
-                Menus.Item("설정…", (s, e) => OpenSettings()),
-                Menus.Item("글꼴…", (s, e) => OpenFonts()),
-                dark,
-                Menus.Item("데이터 폴더 열기", (s, e) => System.Diagnostics.Process.Start(store.Root)),
+                options, dark,
+                Menus.Item("데이터 폴더 열기", (s, e) => OpenFolder()),
+                new ToolStripSeparator(),
+                Menus.Item("업데이트 확인…", (s, e) => OpenSettings(SettingsTab.Update)),
+                Menus.Item("쪽핀 정보", (s, e) => OpenSettings(SettingsTab.About)),
+                new ToolStripSeparator(),
                 unlockApp, quit,
             });
-            float scale;
-            using (var g = ui.CreateGraphics()) scale = g.DpiX / 96f;
-            Menus.Style(menu, (int)(276 * scale), (int)(25 * scale), images: false, new MenuLayout { Text = 22, Heading = 22, Mark = 240 });
+            Menus.Style(menu, Menus.S(276), Menus.S(27), images: true, new MenuLayout { Text = 42, Heading = 42, Image = 16, Mark = 250, Value = -20, Highlight = 6, Line = 12 });
+            var signs = new Dictionary<ToolStripItem, MenuSign> { { keyed[0], MenuSign.New }, { keyed[3], MenuSign.List }, { keyed[4], MenuSign.Lock }, { unlockApp, MenuSign.Lock }, { options, MenuSign.Settings } };
             menu.Opening += (s, e) =>
             {
                 dark.ShortcutKeyDisplayString = Theme.Dark ? "✓" : null;
                 dark.AccessibleName = Theme.Dark ? "어두운 테마 (켜짐)" : "어두운 테마";
+                foreach (var sign in signs) // 테마 색으로 다시 그린다
+                {
+                    var old = sign.Key.Image;
+                    sign.Key.Image = Theme.Sign(sign.Value);
+                    old?.Dispose();
+                }
             };
 
             tray = new NotifyIcon { Icon = new Icon(AppIcon, SystemInformation.SmallIconSize), Text = "쪽핀", ContextMenuStrip = menu, Visible = true };
@@ -94,6 +110,7 @@ namespace JjokPin
             note.Meta.Normalize(Palette.ColorNames.Length);
             var form = new NoteForm(this, note);
             forms.Add(form);
+            RefreshStatus();
             if (!note.Meta.Hidden) form.Show();
             return form;
         }
@@ -143,6 +160,7 @@ namespace JjokPin
             try { store.MoveToTrash(form.Note); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(by, "삭제하지 못했습니다. 메모는 그대로 있습니다.\n\n" + e.Message); return; }
             forms.Remove(form);
+            RefreshStatus();
             form.Discard();
         }
 
@@ -165,20 +183,6 @@ namespace JjokPin
             if (list == null || list.IsDisposed) list = new ListForm(this, () => forms, () => session.Reveal, settings.HideFromCapture) { Icon = AppIcon };
             list.Show();
             list.Activate();
-        }
-
-        void OpenFonts()
-        {
-            var open = Application.OpenForms.OfType<FontForm>().FirstOrDefault();
-            if (open != null) { open.Activate(); return; }
-            using (var dialog = new FontForm(settings.FontFamily, settings.FontSize) { Icon = AppIcon })
-            {
-                if (dialog.ShowDialog() != DialogResult.OK) return;
-                settings.FontFamily = dialog.Family;
-                settings.FontSize = dialog.PointSize;
-                SaveSettings();
-                foreach (var f in forms) f.ApplyLook();
-            }
         }
 
         void SetTheme(bool dark)
@@ -207,40 +211,46 @@ namespace JjokPin
             if (bad.Count > 0) Balloon("단축키 " + string.Join(", ", bad) + " 를 쓸 수 없습니다. 다른 프로그램이 쓰고 있을 수 있습니다. 설정에서 바꿔 주세요.");
         }
 
-        // 설정 창에 보일 말: 정해 둔 것 가운데 첫 번째와 나머지 수
-        string HotkeyState
-        {
-            get
-            {
-                var set = settings.Hotkeys.Select((k, i) => k.Length == 0 ? null : Settings.HotkeyNames[i] + " " + k).Where(t => t != null).ToList();
-                return set.Count == 0 ? "없음" : set[0] + (set.Count > 1 ? " 외 " + (set.Count - 1) + "개" : "");
-            }
-        }
+        void OpenFolder() => System.Diagnostics.Process.Start(store.Root);
 
-        string OpenHotkeys(Form owner)
+        void OpenSettings(SettingsTab tab)
         {
-            using (var dialog = new HotkeyForm(settings.Hotkeys, hotkeys.Free) { Icon = AppIcon })
-                if (dialog.ShowDialog(owner) == DialogResult.OK) { settings.Hotkeys = dialog.Hotkeys; SaveSettings(); }
-            return HotkeyState;
-        }
-
-        void OpenSettings()
-        {
-            var open = Application.OpenForms.OfType<SettingsForm>().FirstOrDefault();
-            if (open != null) { open.Activate(); return; }
+            if (Gate()) return;
+            if (Settling != null) { Settling.Go(tab); Settling.Activate(); return; }
             hotkeys.Unregister(); // 단축키 칸에서 지금 쓰는 조합도 누를 수 있게
             try
             {
-                using (var dialog = new SettingsForm(StartupShortcut.Exists(), HotkeyState, OpenHotkeys, LockState, OpenLock) { Icon = AppIcon })
-                {
-                    var wasAtStartup = dialog.RunAtStartup;
-                    if (dialog.ShowDialog() != DialogResult.OK) return;
-                    // 값을 바꿨을 때만 손댄다(다른 폴더의 쪽핀이 만든 바로가기를 덮지 않게)
-                    try { if (dialog.RunAtStartup != wasAtStartup) StartupShortcut.Set(dialog.RunAtStartup); }
-                    catch (Exception e) { MessageBox.Show("시작 시 실행 설정을 바꾸지 못했습니다.\n\n" + e.Message, "쪽핀"); }
-                }
+                startsWithWindows = StartupShortcut.Exists();
+                using (var dialog = new SettingsForm(tab, hotkeys.Free, Apply,
+                           new GeneralPage(startsWithWindows, store.Root, OpenFolder),
+                           new LookPage(settings.FontFamily, settings.FontSize, Theme.Dark),
+                           new HotkeysPage(settings.Hotkeys),
+                           new LockPage(vault.Mode, settings.AutoLockMinutes, settings.HideFromCapture, settings.AutoLockApp, () => ChangePassword(Settling)),
+                           new UpdatePage(), new AboutPage(AppIcon)) { Icon = AppIcon })
+                    dialog.ShowDialog();
             }
-            finally { RegisterHotkeys(); }
+            finally { RegisterHotkeys(); RefreshTrayMenu(); }
+        }
+
+        bool startsWithWindows;
+
+        /// <summary>설정 창에서 확인을 눌렀을 때. 잠금 방식을 바꾸지 못했으면 창을 그대로 둔다.</summary>
+        bool Apply(SettingsForm dialog)
+        {
+            // 값을 바꿨을 때만 손댄다(다른 폴더의 쪽핀이 만든 바로가기를 덮지 않게)
+            if (dialog.General.RunAtStartup != startsWithWindows)
+                try { StartupShortcut.Set(dialog.General.RunAtStartup); startsWithWindows = dialog.General.RunAtStartup; }
+                catch (Exception e) { MessageBox.Show(dialog, "시작 시 실행 설정을 바꾸지 못했습니다.\n\n" + e.Message, "쪽핀"); }
+            settings.Hotkeys = dialog.Hotkeys.Hotkeys;
+            var look = dialog.Look;
+            var newLook = look.Family != settings.FontFamily || look.PointSize != settings.FontSize;
+            settings.FontFamily = look.Family;
+            settings.FontSize = look.PointSize;
+            SaveSettings();
+            if (newLook) foreach (var f in forms) f.ApplyLook();
+            if (!ApplyLock(dialog)) return false;
+            SetTheme(look.Dark);
+            return true;
         }
 
         void Balloon(string text) => tray.ShowBalloonTip(5000, "쪽핀", text, ToolTipIcon.Warning);

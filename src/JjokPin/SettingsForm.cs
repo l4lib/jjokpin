@@ -1,104 +1,101 @@
 using System;
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Windows.Forms;
 using JjokPin.Core;
 
 namespace JjokPin
 {
-    /// <summary>설정 창. 좌표는 흰 카드(535x372) 기준 픽셀.</summary>
-    sealed class SettingsForm : Form
+    enum SettingsTab { General, Look, Hotkeys, Lock, Update, About }
+
+    /// <summary>설정 창 하나. 왼쪽에서 고르고 오른쪽에서 바꾼다. 확인을 눌러야 적용한다.</summary>
+    sealed class SettingsForm : CardForm
     {
-        readonly RoundCheck startup = new RoundCheck { Text = "윈도우를 켤 때 쪽핀 실행" };
-        readonly Font title = new Font("Malgun Gothic", 16.5f, FontStyle.Bold);
-        readonly Font strong = new Font("Malgun Gothic", 10.5f, FontStyle.Bold);
-        readonly Font body = new Font("Malgun Gothic", 9f);
-        readonly float scale;
+        const int Left0 = 206, Foot = 62;
+        readonly Font title = new Font("Malgun Gothic", 15f, FontStyle.Bold), item = new Font("Malgun Gothic", 10.5f), chosen = new Font("Malgun Gothic", 10.5f, FontStyle.Bold);
+        readonly SettingsPage[] pages;
+        readonly ListBox side;
 
-        public bool RunAtStartup => startup.Checked;
+        public GeneralPage General => (GeneralPage)pages[0];
+        public LookPage Look => (LookPage)pages[1];
+        public HotkeysPage Hotkeys => (HotkeysPage)pages[2];
+        public LockPage Lock => (LockPage)pages[3];
 
-        int Px(int v) => (int)Math.Round(v * scale);
-
-        public SettingsForm(bool runAtStartup, string hotkeys, Func<Form, string> openHotkeys, string lockState, Func<Form, string> openLock)
+        /// <param name="free">다른 프로그램이나 윈도우가 쓰고 있지 않은 조합인지.</param>
+        /// <param name="apply">바꾼 것을 적용한다. 끝내지 못했으면 false 를 주고 창을 닫지 않는다.</param>
+        public SettingsForm(SettingsTab tab, Func<HotkeyCombo, bool> free, Func<SettingsForm, bool> apply, params SettingsPage[] pages) : base("쪽핀 설정", 706, 520)
         {
-            var p = Theme.P;
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
-            Text = "쪽핀 설정";
-            SuspendLayout();
-            AutoScaleMode = AutoScaleMode.None;
-            FormBorderStyle = FormBorderStyle.None; // 둥근 카드. 닫기는 취소 단추나 Esc
+            this.pages = pages;
             ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Px(535), Px(372));
-            Font = body;
-            BackColor = Theme.Rgb(p.Surface);
-            ForeColor = Theme.Rgb(p.Text);
-            DoubleBuffered = true;
-
-            startup.Checked = runAtStartup;
-
-            var heading = new Label { Text = "기본 설정", Font = title, AutoSize = true, Location = new Point(Px(31), Px(28)) };
-            startup.Location = new Point(Px(33), Px(88));
-            startup.Size = new Size(Px(260), Px(20));
-            // 이름, 지금 값, 바꾸기 단추
-            void Row(string name, string value, int y, Func<Form, string> open)
+            side = new ListBox
             {
-                var state = new Label { Text = value, AutoEllipsis = true, Location = new Point(Px(126), Px(y + 2)), Size = new Size(Px(280), Px(20)) };
-                var change = MakeButton("바꾸기…", DialogResult.None, 416, p.Button, p.Text);
-                change.Top = Px(y - 10);
-                change.AccessibleName = name + " 바꾸기";
-                change.Click += (s, e) => state.Text = open(this);
-                Controls.AddRange(new Control[] { new Label { Text = name, Font = strong, ForeColor = Theme.Rgb(p.Muted), AutoSize = true, Location = new Point(Px(32), Px(y)) }, state, change });
+                AccessibleName = "설정 목록", BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Px(36), IntegralHeight = false,
+                Location = new Point(Px(18), Px(72)), Size = new Size(Px(162), Px(36) * pages.Length), BackColor = BackColor, ForeColor = Ink, Font = item,
+            };
+            side.Items.AddRange(pages.Select(p => (object)p.AccessibleName).ToArray());
+            side.DrawItem += DrawSide;
+            side.GotFocus += (s, e) => side.Invalidate();
+            side.LostFocus += (s, e) => side.Invalidate();
+            side.SelectedIndexChanged += (s, e) => { for (var i = 0; i < pages.Length; i++) pages[i].Visible = i == side.SelectedIndex; };
+            Controls.Add(side);
+            foreach (var p in pages)
+            {
+                p.Visible = false;
+                p.Location = new Point(Px(Left0), Px(30));
+                p.Size = new Size(ClientSize.Width - Px(Left0) - Px(10), ClientSize.Height - Px(30) - Px(Foot + 8));
+                Controls.Add(p);
             }
-            Row("단축키", hotkeys, 150, openHotkeys);
-            Row("메모 잠금", lockState, 212, openLock);
-            var cancel = MakeButton("취소", DialogResult.Cancel, 326, p.Button, p.Text);
-            var ok = MakeButton("확인", DialogResult.OK, 416, p.Accent, p.AccentText);
-            Controls.AddRange(new Control[] { heading, startup, cancel, ok });
+            var cancel = MakeButton("취소", DialogResult.Cancel, ClientSize.Width - Px(202), ClientSize.Height - Px(52), 82, Theme.P.Button, Theme.P.Text);
+            var ok = MakeButton("확인", DialogResult.None, ClientSize.Width - Px(110), ClientSize.Height - Px(52), 82, Theme.P.Accent, Theme.P.AccentText);
+            ok.Click += (s, e) =>
+            {
+                var problem = Hotkeys.Problem(free);
+                if (problem != null) { Go(SettingsTab.Hotkeys); problem(); }
+                else if (apply(this)) DialogResult = DialogResult.OK;
+            };
             AcceptButton = ok;
             CancelButton = cancel;
-            ResumeLayout(false);
-            PerformLayout();
-            ActiveControl = startup;
+            Go(tab);
+            ActiveControl = side;
         }
 
-        RoundButton MakeButton(string text, DialogResult result, int x, int fill, int ink) => new RoundButton
+        public void Go(SettingsTab tab) => side.SelectedIndex = (int)tab;
+
+        void DrawSide(object sender, DrawItemEventArgs e)
         {
-            Text = text, DialogResult = result, Location = new Point(Px(x), Px(307)), Size = new Size(Px(82), Px(38)),
-            Fill = fill, Ink = ink, Radius = Px(5),
-        };
+            if (e.Index < 0) return;
+            var on = e.Index == side.SelectedIndex;
+            var high = SystemInformation.HighContrast;
+            using (var back = new SolidBrush(BackColor)) e.Graphics.FillRectangle(back, e.Bounds);
+            var box = new RectangleF(e.Bounds.X + 1, e.Bounds.Y + Px(1), e.Bounds.Width - 3, e.Bounds.Height - Px(3));
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if (on)
+                using (var path = Shapes.Rounded(box, Px(5)))
+                using (var fill = new SolidBrush(high ? SystemColors.Highlight : Theme.Rgb(Theme.P.SurfaceHover)))
+                using (var edge = new Pen(high ? SystemColors.WindowText : Theme.Rgb(Theme.P.Accent), Menus.Scale * 1.4f))
+                {
+                    e.Graphics.FillPath(fill, path);
+                    if (side.Focused) e.Graphics.DrawPath(edge, path); // 키보드가 어디 있는지
+                }
+            TextRenderer.DrawText(e.Graphics, side.Items[e.Index].ToString(), on ? chosen : item, new Rectangle(e.Bounds.X + Px(14), e.Bounds.Y, e.Bounds.Width - Px(14), e.Bounds.Height - Px(1)), on && high ? SystemColors.HighlightText : Ink,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = Shapes.Rounded(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Px(12)))
-            using (var pen = new Pen(SystemInformation.HighContrast ? SystemColors.WindowText : Theme.Rgb(Theme.P.Border)))
-                e.Graphics.DrawPath(pen, path);
-        }
-
-        protected override CreateParams CreateParams
-        {
-            get { var p = base.CreateParams; p.ClassStyle |= 0x20000; return p; } // 그림자
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Shapes.Round(this, Px(12));
-        }
-
-        // 제목 줄이 없으므로 빈 곳을 끌어 옮긴다
-        protected override void WndProc(ref Message m)
-        {
-            base.WndProc(ref m);
-            if (m.Msg == 0x84 && (int)m.Result == 1) m.Result = (IntPtr)2;
+            DrawAt(e.Graphics, "설정", title, 32, 50, Ink);
+            using (var pen = new Pen(Theme.Rgb(Theme.P.Line)))
+            {
+                e.Graphics.DrawLine(pen, Px(190), Px(24), Px(190), ClientSize.Height - Px(Foot + 4));
+                e.Graphics.DrawLine(pen, Px(18), ClientSize.Height - Px(Foot), ClientSize.Width - Px(18), ClientSize.Height - Px(Foot));
+            }
         }
 
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
-            if (disposing) { title.Dispose(); strong.Dispose(); body.Dispose(); }
+            if (disposing) { title.Dispose(); item.Dispose(); chosen.Dispose(); }
         }
     }
 }

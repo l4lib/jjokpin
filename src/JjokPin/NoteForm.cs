@@ -631,7 +631,7 @@ namespace JjokPin
 
         void Place()
         {
-            if (Note.Meta.Hidden) { Note.Meta.Hidden = false; Touch(); }
+            if (Note.Meta.Hidden) { Note.Meta.Hidden = false; Touch(); app.RefreshStatus(); }
             var fit = FitToScreens(new NoteMeta { X = Note.Meta.X, Y = Note.Meta.Y, Width = Width, Height = Height }); // 저장된 크기는 화면보다 클 수 있다
             if (Size == opened) opened = new Size(fit.Width, fit.Height);
             Bounds = new Rectangle(fit.X, fit.Y, fit.Width, fit.Height);
@@ -640,6 +640,7 @@ namespace JjokPin
         public void HideNote()
         {
             Note.Meta.Hidden = true;
+            app.RefreshStatus();
             Hide();
             Save();
             // 전체 잠금에서는 목록에서 찾아 다시 보일 수 있게 풀어 둔다

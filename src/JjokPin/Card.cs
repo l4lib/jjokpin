@@ -8,10 +8,10 @@ namespace JjokPin
     /// <summary>제목 줄 없는 둥근 카드 창. 빈 곳을 끌어 옮기고, 좌표는 배율 100% 기준.</summary>
     class CardForm : Form
     {
-        protected int Px(int v) => Menus.S(v);
-        protected static Color Ink => Theme.Rgb(Theme.P.Text);
-        protected static Color Muted => Theme.Rgb(Theme.P.Muted);
-        protected static Color Edge => SystemInformation.HighContrast ? SystemColors.WindowText : Theme.Rgb(Theme.Dark ? Theme.P.Border : 0xC9D0D6);
+        protected static int Px(int v) => Menus.S(v);
+        internal static Color Ink => Theme.Rgb(Theme.P.Text);
+        internal static Color Muted => Theme.Rgb(Theme.P.Muted);
+        internal static Color Edge => SystemInformation.HighContrast ? SystemColors.WindowText : Theme.Rgb(Theme.Dark ? Theme.P.Border : 0xC9D0D6);
 
         protected CardForm(string title, int width, int height)
         {
@@ -30,7 +30,7 @@ namespace JjokPin
         }
 
         /// <summary>글자 왼쪽과 기준선 좌표에 맞춰 쓴다. 글꼴마다 다른 윗부분 높이를 빼서 자리를 잡는다.</summary>
-        protected void DrawAt(Graphics g, string text, Font font, int x, int baseline, Color color)
+        internal static void DrawAt(Graphics g, string text, Font font, int x, int baseline, Color color)
         {
             var family = font.FontFamily;
             var ascent = font.SizeInPoints * g.DpiY / 72f * family.GetCellAscent(font.Style) / family.GetEmHeight(font.Style);
@@ -48,7 +48,7 @@ namespace JjokPin
             return button;
         }
 
-        protected void DrawBox(Graphics g, Rectangle r, Color color, int radius)
+        internal static void DrawBox(Graphics g, Rectangle r, Color color, int radius)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var path = Shapes.Rounded(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1.5f, r.Height - 1.5f), Px(radius)))

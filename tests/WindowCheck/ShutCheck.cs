@@ -95,7 +95,7 @@ static partial class WindowCheck
                 Check("first password: says it only covers the screen", told.Contains("화면을 가리는") && told.Contains("전체 잠그기"), told);
                 Check("locked: nothing on the screen", app.AppLocked && Open() == "", Open());
                 Check("locked: no note was encrypted, the way is ‘chosen notes’", app.Vault.Mode == LockMode.Selected && forms.All(f => !f.Note.Encrypted));
-                Check("tray while locked", items() == "쪽핀 풀기…,종료", items());
+                Check("tray while locked", items() == "쪽핀 · 잠김,쪽핀 풀기…,종료" && tray.Text == "쪽핀 · 잠김", items());
                 Check("state is on the disk", new NoteStore(dir).LoadSettings().AppLocked);
 
                 // 잠긴 동안 부르는 길
@@ -182,10 +182,8 @@ static partial class WindowCheck
                 during("the list", () => Call(app, "OpenList"), () => Open().Contains("노트 목록"));
                 during("a row menu in the list", () => { Call(app, "OpenList"); Pump(200); Key(Keys.Tab); Key(Keys.Apps); }, () => Open().Contains("노트 목록"));
                 during("a note menu", () => { Click(Middle(Field<Control>(forms[0], "more"))); }, () => Field<ContextMenuStrip>(forms[0], "menu").Visible);
-                during("settings", () => Call(app, "OpenSettings"), () => Open().Contains("쪽핀 설정"));
-                during("the lock window over settings", () => forms[0].BeginInvoke((Action)(() => { forms[0].BeginInvoke((Action)(() => Call(app, "OpenLock", Application.OpenForms.OfType<SettingsForm>().First()))); Call(app, "OpenSettings"); })), () => Open().Contains("메모 잠금"));
-                during("fonts", () => Call(app, "OpenFonts"), () => Application.OpenForms.OfType<FontForm>().Any());
-                during("hotkeys", () => Call(app, "OpenHotkeys", (Form)null), () => Application.OpenForms.OfType<HotkeyForm>().Any());
+                during("settings", () => Call(app, "OpenSettings", SettingsTab.General), () => Open().Contains("쪽핀 설정"));
+                during("the password window over settings", () => forms[0].BeginInvoke((Action)(() => { forms[0].BeginInvoke((Action)(() => Call(app, "ChangePassword", Application.OpenForms.OfType<SettingsForm>().First()))); Call(app, "OpenSettings", SettingsTab.Lock); })), () => Open().Contains("암호 바꾸기"));
                 during("a title window", () => app.AskTitle(forms[0]), () => Open().Contains("제목 바꾸기"));
                 during("a nickname window", () => app.AskAlias(forms[1]), () => Open().Contains("별명"));
                 during("a password window", () => app.UnlockNote(forms[1]), () => Open().Contains("메모 잠금 풀기"));

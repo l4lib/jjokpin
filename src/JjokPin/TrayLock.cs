@@ -27,7 +27,21 @@ namespace JjokPin
 
         void RefreshTrayMenu()
         {
-            foreach (ToolStripItem item in tray.ContextMenuStrip.Items) item.Available = item == quit || item == unlockApp == AppLocked;
+            foreach (ToolStripItem item in tray.ContextMenuStrip.Items) item.Available = item == status || item == quit || item == unlockApp == AppLocked;
+            var keys = settings.Hotkeys;
+            for (var i = 0; i < keyed.Length; i++)
+            {
+                ((MenuValue)keyed[i].Tag).Text = keys[i];
+                keyed[i].AccessibleName = keyed[i].Text + (keys[i].Length > 0 ? ", " + keys[i] : "");
+            }
+            RefreshStatus();
+        }
+
+        /// <summary>메모 수나 잠금이 바뀌었을 때: 트레이 아이콘에 올린 글과 메뉴 맨 윗줄.</summary>
+        public void RefreshStatus()
+        {
+            tray.Text = status.Text = Release.Status(UpdateCheck.Current, forms.Count, forms.Count(f => f.Note.Meta.Hidden), AppLocked);
+            ((StatusDot)status.Tag).Locked = AppLocked;
             Menus.Refit(tray.ContextMenuStrip);
         }
 
@@ -279,29 +293,29 @@ namespace JjokPin
 
         // ── 방식 바꾸기 ──
 
-        string LockState => new[] { "사용 안 함", "고른 메모만", "전체" }[(int)vault.Mode];
-
-        string OpenLock(Form owner)
+        bool ApplyLock(SettingsForm dialog)
         {
-            using (var dialog = new LockForm(vault.Mode, settings.AutoLockMinutes, settings.HideFromCapture, settings.AutoLockApp, ChangePassword) { Icon = AppIcon, ShowInTaskbar = false })
-            {
-                if (dialog.ShowDialog(owner) != DialogResult.OK) return LockState;
-                settings.AutoLockMinutes = dialog.Minutes;
-                if (dialog.HideFromCapture && !settings.HideFromCapture) Desktop.CheckHide(owner);
-                settings.HideFromCapture = dialog.HideFromCapture;
-                SaveSettings();
-                if (dialog.Mode != vault.Mode)
-                    try { SetMode(owner, dialog.Mode); }
-                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(owner, "끝내지 못했습니다. 메모는 그대로 있습니다. 저장 폴더를 확인하고 다시 해 주세요.\n\n" + e.Message); }
-                // 암호만 확인하고 그만뒀으면 그러느라 연 메모를 다시 잠근다
-                if (vault.Mode == LockMode.All && session.Ring == null) LockNow();
-                settings.AutoLockApp = dialog.LockApp && vault.HasPassword; // 암호가 없으면 잠글 수 없다
-                SaveSettings();
-                RefreshTrayMenu();
-                foreach (var f in forms) f.ShowContent();
-                list?.Close(); // 방식에 따라 목록에 보이는 것이 달라지므로 새로 연다
-            }
-            return LockState;
+            var page = dialog.Lock;
+            var asked = page.Mode;
+            if (asked == vault.Mode && page.Minutes == settings.AutoLockMinutes && page.HideFromCapture == settings.HideFromCapture && page.LockApp == settings.AutoLockApp) return true;
+            settings.AutoLockMinutes = page.Minutes;
+            if (page.HideFromCapture && !settings.HideFromCapture) Desktop.CheckHide(dialog);
+            settings.HideFromCapture = page.HideFromCapture;
+            SaveSettings();
+            if (asked != vault.Mode)
+                try { SetMode(dialog, asked); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(dialog, "끝내지 못했습니다. 메모는 그대로 있습니다. 저장 폴더를 확인하고 다시 해 주세요.\n\n" + e.Message); }
+            // 암호만 확인하고 그만뒀으면 그러느라 연 메모를 다시 잠근다
+            if (vault.Mode == LockMode.All && session.Ring == null) LockNow();
+            settings.AutoLockApp = page.LockApp && vault.HasPassword; // 암호가 없으면 잠글 수 없다
+            SaveSettings();
+            RefreshTrayMenu();
+            foreach (var f in forms) f.ShowContent();
+            list?.Close(); // 방식에 따라 목록에 보이는 것이 달라지므로 새로 연다
+            if (vault.Mode == asked || AppLocked) return true;
+            page.Mode = vault.Mode; // 그만뒀거나 못 바꿨다: 지금 방식을 다시 보인다
+            dialog.Go(SettingsTab.Lock);
+            return false;
         }
 
         void SetMode(Form owner, LockMode mode)
@@ -343,7 +357,7 @@ namespace JjokPin
         }
 
         // 설정 창에서 시작한 일이면 알림이 그 뒤에 숨지 않게 한다
-        static Form Settling => Application.OpenForms.OfType<SettingsForm>().FirstOrDefault();
+        static SettingsForm Settling => Application.OpenForms.OfType<SettingsForm>().FirstOrDefault();
 
         void Tell(Form owner, string text)
         {

@@ -336,69 +336,6 @@ namespace JjokPin
         }
     }
 
-    /// <summary>메모 잠금 설정: 방식, 자동 잠금 시간, 캡처 가리기.</summary>
-    sealed class LockForm : CardForm
-    {
-        readonly RoundRadio[] modes;
-        readonly RoundRadio[] minutes;
-        readonly RoundCheck hide, app;
-        readonly Font heading = new Font("Malgun Gothic", 16.5f, FontStyle.Bold), strong = new Font("Malgun Gothic", 10.5f, FontStyle.Bold);
-
-        const string AppDetail = "쪽핀 창을 모두 감춥니다. 화면만 가리므로 파일까지 지키려면 전체 잠그기를 쓰세요.";
-
-        public LockMode Mode => (LockMode)Array.FindIndex(modes, m => m.Checked);
-        public int Minutes => Settings.AutoLockChoices[Array.FindIndex(minutes, m => m.Checked)];
-        public bool HideFromCapture => hide.Checked;
-        public bool LockApp => app.Checked;
-
-        public LockForm(LockMode mode, int autoLock, bool hideFromCapture, bool lockApp, Action<Form> changePassword) : base("쪽핀 메모 잠금", 535, 492)
-        {
-            TopMost = true;
-            RoundRadio Choice(string text, string detail, int x, int y, int width, int height, bool on) =>
-                new RoundRadio { Text = text, Detail = detail, AccessibleDescription = detail, Location = new Point(Px(x), Px(y)), Size = new Size(Px(width), Px(height)), BackColor = BackColor, ForeColor = Ink, Checked = on };
-            modes = new[]
-            {
-                Choice("사용 안 함", "메모를 보통 텍스트 파일로 저장합니다.", 32, 68, 470, 42, mode == LockMode.Off),
-                Choice("고른 메모만 잠그기", "메모의 … 메뉴에서 하나씩 잠그고, 누르면 암호로 풉니다.", 32, 116, 470, 42, mode == LockMode.Selected),
-                Choice("전체 잠그기", "쪽핀을 켤 때 암호 한 번으로 모두 풉니다. 새 메모도 자동으로 암호화합니다.", 32, 164, 470, 42, mode == LockMode.All),
-            };
-            var group = new Panel { Location = new Point(Px(126), Px(232)), Size = new Size(Px(300), Px(24)), BackColor = BackColor, AccessibleName = "자동 잠금 시간" };
-            minutes = Settings.AutoLockChoices.Select((m, i) => Choice(m + "분", null, i * 74, 0, 70, 22, m == autoLock)).ToArray();
-            group.Controls.AddRange(minutes);
-            hide = new RoundCheck { Text = "푼 메모를 화면 캡처와 화면 공유에서 가리기", Checked = hideFromCapture, Location = new Point(Px(33), Px(294)), Size = new Size(Px(420), Px(18)), TextAt = Px(26), BackColor = BackColor };
-            Controls.AddRange(modes);
-            app = new RoundCheck { Text = "자동으로 잠글 때 쪽핀도 함께 잠그기", Checked = lockApp, Location = new Point(Px(33), Px(324)), Size = new Size(Px(420), Px(18)), TextAt = Px(26), BackColor = BackColor };
-            app.AccessibleDescription = AppDetail;
-            foreach (var m in modes) m.CheckedChanged += (s, e) => app.Enabled = !modes[0].Checked; // 암호가 없으면 잠글 수 없다
-            app.Enabled = mode != LockMode.Off;
-            Controls.AddRange(new Control[] { group, hide, app });
-            var ok = MakeButton("확인", DialogResult.OK, ClientSize.Width - Px(119), ClientSize.Height - Px(62), 82, Theme.P.Accent, Theme.P.AccentText);
-            var cancel = MakeButton("취소", DialogResult.Cancel, ClientSize.Width - Px(209), ClientSize.Height - Px(62), 82, Theme.P.Button, Theme.P.Text);
-            if (mode != LockMode.Off)
-                MakeButton("암호 바꾸기…", DialogResult.None, Px(32), ClientSize.Height - Px(62), 116, Theme.P.Button, Theme.P.Text).Click += (s, e) => changePassword(this);
-            AcceptButton = ok;
-            CancelButton = cancel;
-            ActiveControl = modes[(int)mode];
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            DrawAt(e.Graphics, "메모 잠금", heading, 32, 48, Ink);
-            using (var pen = new Pen(Theme.Rgb(Theme.P.Line))) e.Graphics.DrawLine(pen, Px(32), Px(218), ClientSize.Width - Px(32), Px(218));
-            DrawAt(e.Graphics, "자동 잠금", strong, 32, 249, Ink);
-            DrawAt(e.Graphics, "이만큼 쓰지 않거나 윈도우를 잠글 때, 절전에 들어갈 때 다시 잠급니다.", Font, 32, 276, Muted);
-            DrawAt(e.Graphics, AppDetail, Font, 59, 358, Muted);
-            DrawAt(e.Graphics, "암호를 잊으면 잠긴 메모를 되찾을 방법이 없습니다.", Font, 32, 392, Muted);
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            base.Dispose(disposing);
-            if (disposing) { heading.Dispose(); strong.Dispose(); }
-        }
-    }
-
     /// <summary>전체 잠금에서 고른 메모로 바꿀 때: 잠근 채로 둘 메모를 고른다. 표시를 뺀 메모는 보통 파일이 된다.</summary>
     sealed class KeepForm : CardForm
     {

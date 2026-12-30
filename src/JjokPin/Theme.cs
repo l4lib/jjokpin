@@ -71,6 +71,45 @@ namespace JjokPin
             return image;
         }
 
+        /// <summary>트레이 메뉴의 작은 그림(16 x 16 좌표).</summary>
+        public static Bitmap Sign(MenuSign sign)
+        {
+            var size = Menus.S(16);
+            var image = new Bitmap(size, size);
+            using (var g = Graphics.FromImage(image))
+            using (var pen = new Pen(Rgb(P.Text), 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var fill = new SolidBrush(Rgb(P.Text)))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.ScaleTransform(size / 16f, size / 16f);
+                switch (sign)
+                {
+                    case MenuSign.New:
+                        g.DrawLine(pen, 8, 3, 8, 13);
+                        g.DrawLine(pen, 3, 8, 13, 8);
+                        break;
+                    case MenuSign.List:
+                        for (var y = 4; y <= 12; y += 4) { g.FillEllipse(fill, 2, y - 1, 2, 2); g.DrawLine(pen, 6.5f, y, 13.5f, y); }
+                        break;
+                    case MenuSign.Lock:
+                        using (var body = Shapes.Rounded(new RectangleF(3, 7, 10, 7), 1.5f)) g.DrawPath(pen, body);
+                        g.DrawArc(pen, 5, 2, 6, 7, 180, 180);
+                        g.DrawLine(pen, 5, 5.5f, 5, 7);
+                        g.DrawLine(pen, 11, 5.5f, 11, 7);
+                        break;
+                    case MenuSign.Settings:
+                        foreach (var (y, x) in new[] { (4f, 10f), (8f, 5f), (12f, 9f) })
+                        {
+                            g.DrawLine(pen, 2, y, x - 1.8f, y);
+                            g.DrawLine(pen, x + 1.8f, y, 14, y);
+                            g.DrawEllipse(pen, x - 1.8f, y - 1.8f, 3.6f, 3.6f);
+                        }
+                        break;
+                }
+            }
+            return image;
+        }
+
         static void Tick(Graphics g, Rectangle r, int rgb)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -84,10 +123,12 @@ namespace JjokPin
         }
     }
 
+    enum MenuSign { New, List, Lock, Settings }
+
     /// <summary>메뉴 안의 가로 자리(메뉴 왼쪽 끝에서, 배율 100% 기준 픽셀). 글자 자리를 윈폼에 맡기지 않고 여기서 정한다.</summary>
     sealed class MenuLayout
     {
-        public int Text, Heading, Image, Mark, Value;
+        public int Text, Heading, Image, Mark, Value; // Value 가 음수면 메뉴 오른쪽 끝에서 잰다
         /// <summary>위아래 여백, 강조 칸·구분선의 좌우 여백, 구분선 칸 높이.</summary>
         public int Pad = 8, Highlight = 15, Line = 13, Separator = 7;
     }
@@ -98,6 +139,9 @@ namespace JjokPin
         public string Text = "";
         public override string ToString() => Text;
     }
+
+    /// <summary>메뉴 맨 윗줄의 상태 점.</summary>
+    sealed class StatusDot { public bool Locked; }
 
     sealed class ThemeRenderer : ToolStripProfessionalRenderer
     {
@@ -115,8 +159,15 @@ namespace JjokPin
             var layout = e.ToolStrip.Tag as MenuLayout;
             if (layout == null) return;
             foreach (ToolStripItem item in e.ToolStrip.Items)
-                if (item is ToolStripLabel)
+                if (item is ToolStripLabel && item.Available)
+                {
                     Draw(e.Graphics, item.Text, item.Font, new Rectangle(Menus.S(layout.Heading), item.Bounds.Y, e.ToolStrip.Width, item.Height), Theme.Rgb(Theme.P.Text));
+                    if (!(item.Tag is StatusDot dot)) continue;
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    var side = Menus.S(8);
+                    using (var fill = new SolidBrush(SystemInformation.HighContrast ? SystemColors.WindowText : Theme.Rgb(dot.Locked ? 0x8B9BAA : 0x4C9A6A)))
+                        e.Graphics.FillEllipse(fill, Menus.S(layout.Image) + (Menus.S(16) - side) / 2f, item.Bounds.Y + (item.Height - side) / 2f, side, side);
+                }
         }
 
         static void Draw(Graphics g, string text, Font font, Rectangle r, Color color) =>
@@ -185,7 +236,7 @@ namespace JjokPin
             if (e.Item.Tag is MenuValue value)
             {
                 var soft = OnHighlight(e.Item) ? color : Theme.Dark || SystemInformation.HighContrast ? Theme.Rgb(Theme.P.Muted) : Theme.Rgb(0x87919C);
-                var cell = new Rectangle(0, 0, Menus.S(layout.Value) - e.Item.Bounds.X, e.Item.Height);
+                var cell = new Rectangle(0, 0, (layout.Value < 0 ? e.ToolStrip.Width : 0) + Menus.S(layout.Value) - e.Item.Bounds.X, e.Item.Height);
                 TextRenderer.DrawText(e.Graphics, value.Text, Menus.Small, cell, soft, fixedCell | TextFormatFlags.Right);
             }
             Draw(e.Graphics, e.Text, e.TextFont, new Rectangle(x, 0, Math.Max(1, e.Item.Width - x), e.Item.Height), color);
@@ -256,7 +307,8 @@ namespace JjokPin
             {
                 if (item is ToolStripSeparator || !item.Available) continue;
                 var text = TextRenderer.MeasureText(item.Text, item.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-                width = Math.Max(width, S(item is ToolStripLabel ? layout.Heading : layout.Text) + text.Width + S(24));
+                var value = layout.Value < 0 && item.Tag is MenuValue v && v.Text.Length > 0 ? TextRenderer.MeasureText(v.Text, Small, Size.Empty, TextFormatFlags.NoPadding).Width + S(24) : 0;
+                width = Math.Max(width, S(item is ToolStripLabel ? layout.Heading : layout.Text) + text.Width + value + S(24));
                 row = Math.Max(row, text.Height + S(2));
             }
             // 윈폼은 위아래 여백을 지키지 않아 첫 항목과 끝 항목의 바깥 여백으로 준다
