@@ -498,7 +498,7 @@ namespace JjokPin
                 Protect = Item("이 메모 잠그기…", () => app.LockNote(form, by));
                 Unlock = Item("잠금 풀기…", () => app.UnlockNote(form, listed));
                 Relock = Item("지금 잠그기", () => app.LockByHand(form));
-                Title = Item("제목 바꾸기…", () => app.AskTitle(form));
+                Title = Item("제목 바꾸기…", () => app.AskTitle(form, true)); // 메뉴를 연 사이에 저절로 잠겼으면 까닭을 알린다
                 Alias = Item("별명…", () => app.AskAlias(form));
                 Unprotect = Item("잠금 없애기…", () => app.UnprotectNote(form));
                 Delete = Item("삭제", () => form.AskDelete(by, listed));
@@ -517,11 +517,11 @@ namespace JjokPin
             }
         }
 
-        /// <summary>삭제할지 묻는다. 메모 창에서는 빈 메모를 묻지 않고 지운다. 목록에서는 다른 줄을 고른 것일 수 있어 늘 묻는다.</summary>
+        /// <summary>삭제할지 묻는다. 메모 창에서는 빈 메모를 묻지 않고 지운다. 목록에서는 다른 줄을 고른 것일 수 있어 늘 묻는다. 잠금 메모는 풀려 있어도 제목을 넣지 않는다(화면 캡처에서 가릴 수 없는 창이다).</summary>
         public void AskDelete(Form by, bool always)
         {
             if (!always && !app.Shut(Note) && Note.Text.Trim().Length == 0 ||
-                MessageBox.Show(by, "이 메모를 삭제할까요?\n데이터 폴더의 trash 에 남습니다.", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                MessageBox.Show(by, "‘" + NoteList.WindowTitle(Note, app.Reveal) + "’ 메모를 삭제할까요?\n지운 메모는 trash 폴더에 남아요.", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 if (!discarded) app.Delete(this, by);
         }
 

@@ -54,6 +54,8 @@ namespace JjokPin
 
         // 화면이 좁으면 오른쪽 칸과 체크 상자를 오른쪽 끝에 맞춰 당긴다
         int Narrow => Math.Max(0, Px(940) - ClientSize.Width);
+        // 화면이 낮으면 맨 아래 안내 글을 닫기 단추와 함께 올린다
+        int Short => Math.Max(0, Px(610) - ClientSize.Height);
 
         public ListForm(TrayApp app, Func<IEnumerable<NoteForm>> notes, Func<Reveal> reveal, bool hideFromCapture) : base("쪽핀 노트 목록", 940, 610)
         {
@@ -228,7 +230,7 @@ namespace JjokPin
             DrawAt(e.Graphics, "메모", strong, 52, 174, Muted);
             DrawAt(e.Graphics, "색", strong, 654 - (int)(Narrow / Menus.Scale), 174, Muted);
             DrawAt(e.Graphics, "수정한 시각", strong, 750 - (int)(Narrow / Menus.Scale), 174, Muted);
-            DrawAt(e.Graphics, "숨긴 메모는 ‘숨긴 메모 포함’을 켜고 ‘다시 보이기’를 누르면 목록에 돌아와요.", small, 36, 558, Muted);
+            DrawAt(e.Graphics, "숨긴 메모는 ‘숨긴 메모 포함’을 켜고 ‘다시 보이기’를 누르면 목록에 돌아와요.", small, 36, 558 - (int)(Short / Menus.Scale), Muted);
             DrawBox(e.Graphics, new Rectangle(Px(36), Px(97), Px(500) - Narrow, Px(44)), Edge, 5);
             Fill(e.Graphics, Theme.Rgb(Theme.P.SurfaceHover), new Rectangle(ClientSize.Width - Px(181), Px(98), Px(145), Px(42)), 5);
             using (var pen = new Pen(Muted, Menus.Scale * 1.5f))

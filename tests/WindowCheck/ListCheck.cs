@@ -31,6 +31,9 @@ static partial class WindowCheck
     // a 가 b 보다 앞에 있는지
     static bool Above(Form a, Form b) { for (var w = GetWindow(a.Handle, 2); w != IntPtr.Zero; w = GetWindow(w, 2)) if (w == b.Handle) return true; return false; }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetDlgItemText(IntPtr hWnd, int id, System.Text.StringBuilder text, int max);
+    static string question = ""; // 마지막으로 물은 글
+
     // 삭제할지 묻는 창에 답한다. 물은 횟수를 준다
     static int Confirm(bool yes, Action act)
     {
@@ -42,6 +45,9 @@ static partial class WindowCheck
                 var box = FindWindow("#32770", "쪽핀");
                 if (box == IntPtr.Zero) return;
                 count++;
+                var text = new System.Text.StringBuilder(500);
+                GetDlgItemText(box, 0xFFFF, text, 500);
+                if (count == 1) question = text.ToString();
                 SendMessage(box, 0x111, (IntPtr)(yes ? 6 : 7), IntPtr.Zero); // WM_COMMAND, 예/아니요
             };
             watch.Start();
@@ -156,6 +162,24 @@ static partial class WindowCheck
         Check("lock now from the list: locked, no notice needed", note(5).Note.Sealed && Told == null);
         stays("lock now", 5, 3);
 
+        // 잠금 메모: 물을 때 글이나 제목이 나오지 않는다. 별명만 나온다
+        Confirm(false, () => Key(Keys.Delete));
+        Check("locked, with a nickname: only the nickname", question.StartsWith("‘nick’ 메모를"), question);
+        Asked(Enter, () => choose(5, "잠금 풀기", null));
+        Confirm(false, () => Key(Keys.Delete));
+        Check("open lock note: still only the nickname", !note(5).Note.Sealed && question.StartsWith("‘nick’ 메모를"), question);
+        note(5).SetAlias("");
+        Confirm(false, () => choose(5, "삭제", null));
+        Check("open lock note without a nickname, from the menu", question.StartsWith("‘잠긴 메모’ 메모를"), question);
+        note(5).SetAlias("nick");
+        // 메뉴를 연 사이에 저절로 잠긴다
+        Click(at(5), true);
+        app.LockNow();
+        asked = Asked(Cancel, () => { pick("제목 바꾸기", null); Pump(300); });
+        Check("locked while the menu was open: change title says why", note(5).Note.Sealed && asked == 0 && Told?.Text.Contains("제목을 바꿀 수 없") == true, Told?.Text);
+        Told?.Close();
+        Pump(200);
+
         // 숨기기와 다시 보이기
         choose(4, "숨기기", null);
         Check("hidden from the list", !note(4).Visible && note(4).Note.Meta.Hidden && reads(4).Contains("숨김"));
@@ -180,7 +204,21 @@ static partial class WindowCheck
         rows.SelectedIndex = rowOf(6);
         rows.Focus();
         Check("Delete asks, No keeps the note", Confirm(false, () => Key(Keys.Delete)) == 1 && note(6) != null);
+        Check("the question names the note and says where it goes", question == "‘secret6’ 메모를 삭제할까요?\n지운 메모는 trash 폴더에 남아요.", question);
         stays("not deleted", 6, 4);
+        // 숨기면 선택이 옆 메모로 옮겨 간다: 이름으로 알아챌 수 있다
+        Field<CheckBox>(list, "hidden").Checked = false;
+        rows.TopIndex = 6;
+        choose(8, "숨기기", null);
+        var next = chosen();
+        Confirm(false, () => Key(Keys.Delete));
+        Check("after hiding, the question names the row that is chosen now", next != note(8) && question.StartsWith("‘" + next.Note.Text.Split('\r')[0] + "’"), question);
+        Field<CheckBox>(list, "hidden").Checked = true;
+        rows.TopIndex = 6;
+        choose(8, "다시 보이기", null);
+        rows.TopIndex = 4;
+        rows.SelectedIndex = rowOf(6);
+        rows.Focus();
         var index = rowOf(6);
         Check("Delete asks, Yes deletes", Confirm(true, () => Key(Keys.Delete)) == 1 && note(6) == null && Directory.GetFiles(Path.Combine(dir, "trash"), "n06*").Length > 0);
         Check("after deleting: next row is chosen, same place", rows.SelectedIndex == index && rows.TopIndex == 4 && GetForegroundWindow() == list.Handle, rows.SelectedIndex + ", top " + rows.TopIndex);
