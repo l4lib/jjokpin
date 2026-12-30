@@ -32,14 +32,23 @@ namespace JjokPin
             for (var i = 0; i < keyed.Length; i++)
             {
                 ((MenuValue)keyed[i].Tag).Text = keys[i];
-                keyed[i].AccessibleName = keyed[i].Text + (keys[i].Length > 0 ? ", " + keys[i] : "");
+                Name(keyed[i]);
             }
             RefreshStatus();
         }
 
-        /// <summary>메모 수나 잠금이 바뀌었을 때: 트레이 아이콘에 올린 글과 메뉴 맨 윗줄.</summary>
+        static void Name(ToolStripMenuItem item)
+        {
+            var key = item.Tag.ToString();
+            item.AccessibleName = item.Text + (key.Length > 0 ? ", " + key : "");
+        }
+
+        /// <summary>메모 수나 잠금, 고정이 바뀌었을 때: 트레이 아이콘에 올린 글과 메뉴 맨 윗줄, 모두 고정하는 줄.</summary>
         public void RefreshStatus()
         {
+            pinAll.Text = AllPinned ? "모두 고정 해제" : "모두 위에 고정";
+            pinAll.Enabled = forms.Count > 0;
+            Name(pinAll);
             tray.Text = status.Text = Release.Status(UpdateCheck.Current, forms.Count, forms.Count(f => f.Note.Meta.Hidden), AppLocked);
             ((StatusDot)status.Tag).Locked = AppLocked;
             Menus.Refit(tray.ContextMenuStrip);

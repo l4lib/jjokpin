@@ -280,7 +280,7 @@ static partial class WindowCheck
         var settings = Field<Settings>(app, "settings");
         var keys = Field<HotkeyWindow>(app, "hotkeys");
         Func<bool[]> live = () => settings.Hotkeys.Select(h => { HotkeyCombo c; return HotkeyCombo.TryParse(h, out c) && !keys.Free(c); }).ToArray();
-        Check("start: only the new note key", string.Join(",", settings.Hotkeys) == "Ctrl+Alt+N,,,," && live()[0]);
+        Check("start: only the new note key", string.Join(",", settings.Hotkeys) == "Ctrl+Alt+N,,,,," && live()[0]);
         Action<Action<SettingsForm, TextBox[], Label>> dialog = act =>
         {
             using (var once = new System.Windows.Forms.Timer { Interval = 300 })
@@ -298,19 +298,19 @@ static partial class WindowCheck
         };
         dialog((form, box, error) =>
         {
-            Click(Middle(box[4]));
+            Click(Middle(box[5]));
             Keys2(Keys.ControlKey, Keys.Menu, Keys.K);
-            Check("key typed", box[4].Text == "Ctrl + Alt + K", box[4].Text);
+            Check("key typed", box[5].Text == "Ctrl + Alt + K", box[5].Text);
             Keys2(Keys.ControlKey, Keys.K);
-            Check("Ctrl alone with a letter: refused with a reason", box[4].Text == "Ctrl + Alt + K" && error.Text.Length > 0, error.Text);
-            Click(Middle(box[3]));
+            Check("Ctrl alone with a letter: refused with a reason", box[5].Text == "Ctrl + Alt + K" && error.Text.Length > 0, error.Text);
+            Click(Middle(box[4]));
             Keys2(Keys.ControlKey, Keys.Menu, Keys.K);
             Key(Keys.Enter);
             Check("same key twice: told, stays open", form.Visible && error.Text.Contains("노트 목록") && error.Text.Contains("쪽핀 잠그기"), error.Text);
             RegisterHotKey(IntPtr.Zero, 77, HotkeyCombo.Ctrl | HotkeyCombo.Alt, 'L'); // 다른 프로그램이 쓰는 것처럼
-            Click(Middle(box[3]));
+            Click(Middle(box[4]));
             Keys2(Keys.ControlKey, Keys.Menu, Keys.L);
-            Check("used by another program: the key never comes, says so", box[3].Text == "Ctrl + Alt + K" && error.Text.Contains("받지 못했"), error.Text);
+            Check("used by another program: the key never comes, says so", box[4].Text == "Ctrl + Alt + K" && error.Text.Contains("받지 못했"), error.Text);
             UnregisterHotKey(IntPtr.Zero, 77);
             Keys2(Keys.ControlKey, Keys.Menu, Keys.L);
             RegisterHotKey(IntPtr.Zero, 77, HotkeyCombo.Ctrl | HotkeyCombo.Alt, 'L'); // 누른 뒤 확인 전에 가져갔다
@@ -322,8 +322,8 @@ static partial class WindowCheck
             Check("Delete clears", box[0].Text == "없음", box[0].Text);
             Key(Keys.Enter);
         });
-        Check("saved: cleared, list and lock", string.Join(",", settings.Hotkeys) == ",,,Ctrl+Alt+L,Ctrl+Alt+K", string.Join(",", settings.Hotkeys));
-        Check("both are live", live().SequenceEqual(new[] { false, false, false, true, true }));
+        Check("saved: cleared, list and lock", string.Join(",", settings.Hotkeys) == ",,,,Ctrl+Alt+L,Ctrl+Alt+K", string.Join(",", settings.Hotkeys));
+        Check("both are live", live().SequenceEqual(new[] { false, false, false, false, true, true }));
         Keys2(Keys.ControlKey, Keys.Menu, Keys.K);
         Pump(300);
         Check("lock hotkey: the app is locked", app.AppLocked && !Forms(app).Any(f => IsWindowVisible(f.Handle)));
@@ -333,6 +333,6 @@ static partial class WindowCheck
         Pump(300);
         Check("list hotkey: the list opens", Field<ListForm>(app, "list")?.Visible == true);
         dialog((form, box, error) => { Click(Middle(box[1])); Keys2(Keys.ControlKey, Keys.Menu, Keys.J); Key(Keys.Escape); });
-        Check("cancelled: nothing changed", string.Join(",", settings.Hotkeys) == ",,,Ctrl+Alt+L,Ctrl+Alt+K");
+        Check("cancelled: nothing changed", string.Join(",", settings.Hotkeys) == ",,,,Ctrl+Alt+L,Ctrl+Alt+K");
     }
 }

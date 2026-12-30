@@ -204,10 +204,13 @@ namespace JjokPin
                 if ((int)m.WParam == 2) BeginInvoke((Action)(() => app.AskTitle(this))); // HTCAPTION
                 return;
             }
-            if (m.Msg == 0x46 && app.AppLocked) // WM_WINDOWPOSCHANGING. 다른 프로그램이 창을 켜라고 해도 켜지 않는다(SWP_SHOWWINDOW 를 뺀다)
+            if (m.Msg == 0x46 && (still || app.AppLocked)) // WM_WINDOWPOSCHANGING
             {
-                var flags = 2 * IntPtr.Size + 16; // WINDOWPOS 의 flags 자리
-                System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, flags, System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, flags) & ~0x40);
+                var at = 2 * IntPtr.Size + 16; // WINDOWPOS 의 flags 자리
+                var flags = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, at);
+                if (still) flags |= 0x10; // SWP_NOACTIVATE
+                if (app.AppLocked) flags &= ~0x40; // 다른 프로그램이 창을 켜라고 해도 켜지 않는다(SWP_SHOWWINDOW 를 뺀다)
+                System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, at, flags);
             }
             if (m.Msg == 0xA4) return; // 위쪽 바 오른쪽 단추: 창 시스템 메뉴 대신 색 견본
             if (m.Msg == 0xA5) { BeginInvoke((Action)ShowPalette); return; }
@@ -390,16 +393,33 @@ namespace JjokPin
                 oldTitle?.Dispose();
             }
             Opacity = Note.Meta.Opacity;
-            if (TopMost != Note.Meta.TopMost) TopMost = Note.Meta.TopMost; // 같은 값을 넣어도 윈폼은 창을 앞으로 꺼내 활성화한다
-            pin.Active = Note.Meta.TopMost;
-            pin.AccessibleName = Note.Meta.TopMost ? "항상 위 고정 해제" : "항상 위에 고정";
+            ShowPin();
             foreach (var b in new[] { pin, more, close }) { b.Ink = ink; b.Soft = soft; b.Invalidate(); }
             Theme.ScrollBars(box);
             scroll.Sync();
             header.Invalidate();
         }
 
-        public void SetTopMost(bool on) { Note.Meta.TopMost = on; ApplyLook(); Touch(); }
+        void ShowPin()
+        {
+            if (TopMost != Note.Meta.TopMost) TopMost = Note.Meta.TopMost; // 같은 값을 넣어도 윈폼은 창을 앞으로 꺼내 활성화한다
+            pin.Active = Note.Meta.TopMost;
+            pin.AccessibleName = Note.Meta.TopMost ? "항상 위 고정 해제" : "항상 위에 고정";
+            pin.Invalidate();
+        }
+
+        /// <param name="all">모두 고정할 때: 창을 활성화하지 않는다. 트레이 메뉴는 부른 쪽이 고친다.</param>
+        public void SetTopMost(bool on, bool all = false)
+        {
+            if (Note.Meta.TopMost == on) return;
+            Note.Meta.TopMost = on;
+            still = all;
+            try { ShowPin(); } finally { still = false; }
+            Touch();
+            if (!all) app.RefreshStatus();
+        }
+
+        bool still; // 창 순서를 바꾸는 동안 활성화하지 않는다
 
         void StepFont(int by)
         {

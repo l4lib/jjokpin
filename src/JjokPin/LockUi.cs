@@ -177,6 +177,29 @@ namespace JjokPin
             HideFailed?.Invoke();
         }
 
+        [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, int flags);
+
+        /// <summary>화면에서 앞에 있는 창부터.</summary>
+        public static List<Form> FrontToBack(IEnumerable<Form> forms)
+        {
+            var order = new Dictionary<IntPtr, int>();
+            EnumWindows((h, d) => { order[h] = order.Count; return true; }, IntPtr.Zero); // 앞에 있는 창부터 준다
+            return forms.OrderBy(f => f.IsHandleCreated && order.TryGetValue(f.Handle, out var at) ? at : int.MaxValue).ToList();
+        }
+
+        /// <summary>첫 창을 맨 앞에(고정하지 않은 창이면 고정한 창 바로 뒤에) 두고 나머지를 그 뒤에 차례로 놓는다. 크기, 자리, 활성 창은 바꾸지 않는다.</summary>
+        public static void Stack(IEnumerable<Form> frontToBack)
+        {
+            Form front = null;
+            foreach (var form in frontToBack.Where(f => f.IsHandleCreated))
+            {
+                // NOSIZE, NOMOVE, NOACTIVATE, NOOWNERZORDER(설정 창의 주인인 메모가 딸려 움직이지 않게)
+                SetWindowPos(form.Handle, front?.Handle ?? (IntPtr)(form.TopMost ? -1 : 0), 0, 0, 0, 0, 0x213);
+                front = form;
+            }
+        }
+
         /// <summary>설정을 켤 때 이 컴퓨터에서 되는지 바로 해 본다.</summary>
         public static void CheckHide(Form form)
         {

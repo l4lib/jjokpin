@@ -275,7 +275,7 @@ namespace JjokPin
     sealed class HotkeysPage : SettingsPage
     {
         const string None = "없음";
-        const int Top0 = 76, Step = 46;
+        const int Top0 = 70, Step = 42; // 여섯 줄과 까닭이 1280x720, 150% 에서도 들어간다
         static readonly Font Large = new Font("Malgun Gothic", 11.25f), Name9 = new Font("Malgun Gothic", 9.75f, FontStyle.Bold);
 
         [DllImport("user32.dll")] static extern short GetKeyState(int key);
@@ -295,18 +295,18 @@ namespace JjokPin
             {
                 var name = Settings.HotkeyNames[i];
                 var y = Top0 + i * Step;
-                Write(name, Name9, 0, y + 10, Muted);
+                Write(name, Name9, 0, y + 9, Muted);
                 var box = new TextBox { ReadOnly = true, BorderStyle = BorderStyle.None, Font = Large, BackColor = BackColor, Width = Px(232), AccessibleName = name + " 단축키" };
-                box.Location = new Point(Px(14), (Px(38) - box.PreferredHeight) / 2);
+                box.Location = new Point(Px(14), (Px(36) - box.PreferredHeight) / 2);
                 box.KeyDown += (s, e) => Press(box, e);
                 box.KeyUp += (s, e) => Released(e);
                 box.Enter += (s, e) => error.Text = "";
                 Set(box, h);
-                Controls.Add(new Frame(box) { Location = new Point(Px(108), Px(y)), Size = new Size(Px(262), Px(38)) });
-                Push("지우기", 380, y + 2, 76, () => { Set(box, ""); error.Text = ""; }).AccessibleName = name + " 단축키 지우기";
+                Controls.Add(new Frame(box) { Location = new Point(Px(108), Px(y)), Size = new Size(Px(262), Px(36)) });
+                Push("지우기", 380, y + 1, 76, () => { Set(box, ""); error.Text = ""; }).AccessibleName = name + " 단축키 지우기";
                 return box;
             }).ToArray();
-            error = Write("", Body, 0, Top0 + 5 * Step + 4, Alarm, 54);
+            error = Write("", Body, 0, Top0 + boxes.Length * Step + 2, Alarm, 54);
             error.AccessibleRole = AccessibleRole.Alert;
         }
 
@@ -365,7 +365,7 @@ namespace JjokPin
             return null;
         }
 
-        Action Fail(int index, string reason) => () => { boxes[index].Focus(); error.Text = reason; };
+        Action Fail(int index, string reason) => () => { boxes[index].Focus(); error.Text = reason; ScrollControlIntoView(error); };
     }
 
     /// <summary>메모 잠금 방식, 자동 잠금 시간, 쪽핀 잠금, 캡처 가리기.</summary>

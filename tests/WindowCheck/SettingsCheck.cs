@@ -85,7 +85,7 @@ static partial class WindowCheck
             app.Delete(Forms(app).Last(), null);
             Check("one deleted", tray.Text.EndsWith("메모 3개"), tray.Text);
             Check("menu in groups", string.Join(",", shown().Skip(1).Select(i => i is ToolStripSeparator ? "|" : i.Text)) ==
-                "|,새 메모,모두 보이기,모두 숨기기,노트 목록…,쪽핀 잠그기,|,설정…,어두운 테마,데이터 폴더 열기,|,업데이트 확인…,쪽핀 정보,|,종료", string.Join(",", shown().Select(i => i.Text)));
+                "|,새 메모,모두 보이기,모두 숨기기,모두 위에 고정,노트 목록…,쪽핀 잠그기,|,설정…,어두운 테마,데이터 폴더 열기,|,업데이트 확인…,쪽핀 정보,|,종료", string.Join(",", shown().Select(i => i.Text)));
             Check("keys on the right, only those that are set", value("새 메모") == "Ctrl+Alt+N" && value("쪽핀 잠그기") == "Ctrl+Alt+K" && value("노트 목록…") == "");
 
             Action<SettingsTab, Action<SettingsForm>> dialog = (tab, act) =>

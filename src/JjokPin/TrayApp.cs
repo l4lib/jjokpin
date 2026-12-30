@@ -28,7 +28,7 @@ namespace JjokPin
         /// <summary>새 메모의 글자 크기. 메모 위쪽 바에 100% 로 보인다.</summary>
         public float NormalFont => settings.FontSize;
         ListForm list;
-        readonly ToolStripMenuItem unlockApp, quit;
+        readonly ToolStripMenuItem unlockApp, quit, pinAll;
         readonly ToolStripLabel status = Menus.Heading("쪽핀");
         readonly ToolStripMenuItem[] keyed; // Settings.HotkeyNames 와 같은 순서
 
@@ -55,6 +55,7 @@ namespace JjokPin
                 Menus.Item("새 메모", (s, e) => NewNote()),
                 Menus.Item("모두 보이기", (s, e) => ShowAll()),
                 Menus.Item("모두 숨기기", (s, e) => HideAll()),
+                pinAll = Menus.Item("모두 위에 고정", (s, e) => PinAll()),
                 Menus.Item("노트 목록…", (s, e) => OpenList()),
                 Menus.Item("쪽핀 잠그기", (s, e) => LockAppByHand()),
             };
@@ -74,7 +75,7 @@ namespace JjokPin
                 unlockApp, quit,
             });
             Menus.Style(menu, Menus.S(276), Menus.S(27), images: true, new MenuLayout { Text = 42, Heading = 42, Image = 16, Mark = 250, Value = -20, Highlight = 6, Line = 12 });
-            var signs = new Dictionary<ToolStripItem, MenuSign> { { keyed[0], MenuSign.New }, { keyed[3], MenuSign.List }, { keyed[4], MenuSign.Lock }, { unlockApp, MenuSign.Lock }, { options, MenuSign.Settings } };
+            var signs = new Dictionary<ToolStripItem, MenuSign> { { keyed[0], MenuSign.New }, { keyed[4], MenuSign.List }, { keyed[5], MenuSign.Lock }, { unlockApp, MenuSign.Lock }, { options, MenuSign.Settings } };
             menu.Opening += (s, e) =>
             {
                 dark.ShortcutKeyDisplayString = Theme.Dark ? "✓" : null;
@@ -90,7 +91,7 @@ namespace JjokPin
             tray = new NotifyIcon { Icon = new Icon(AppIcon, SystemInformation.SmallIconSize), Text = "쪽핀", ContextMenuStrip = menu, Visible = true };
             tray.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowAll(); };
 
-            hotkeys = new HotkeyWindow(NewNote, ShowAll, HideAll, OpenList, LockAppByHand); // Settings.HotkeyNames 와 같은 순서
+            hotkeys = new HotkeyWindow(NewNote, ShowAll, HideAll, PinAll, OpenList, LockAppByHand); // Settings.HotkeyNames 와 같은 순서
             RegisterHotkeys();
 
             if (AppLocked && !vault.HasPassword) FreeApp(); // 확인할 암호가 없다
@@ -175,6 +176,20 @@ namespace JjokPin
         {
             if (Gate()) return;
             foreach (var f in forms.ToArray()) f.HideNote();
+        }
+
+        bool AllPinned => forms.Count > 0 && forms.All(f => f.Note.Meta.TopMost);
+
+        /// <summary>모두 위에 고정한다. 이미 모두 고정돼 있으면 모두 푼다. 숨긴 메모는 숨긴 채, 잠긴 메모는 잠긴 채 둔다.</summary>
+        void PinAll()
+        {
+            if (Gate()) return;
+            var on = !AllPinned;
+            var order = Desktop.FrontToBack(Application.OpenForms.Cast<Form>().Where(f => !(f is NoteForm)).Concat(forms));
+            foreach (var f in forms) f.SetTopMost(on, true);
+            // 고정을 바꾼 창은 맨 앞으로 나오므로 겹친 순서를 되돌린다. 설정이나 암호 창이 떠 있으면 메모를 누를 수 없으니 그 창이 앞이다
+            Desktop.Stack(order.Where(f => f.TopMost == on).OrderBy(f => on && f is NoteForm));
+            RefreshStatus();
         }
 
         void OpenList()

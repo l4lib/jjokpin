@@ -676,19 +676,19 @@ public sealed class NoteStoreTests : IDisposable
         var path = System.IO.Path.Combine(root, "settings.json");
         System.IO.File.WriteAllText(path, "{\"Hotkey\":\"Ctrl+F12\",\"Theme\":\"dark\"}"); // 1.1.0 이 쓴 파일
         var old = Store().LoadSettings();
-        Assert.Equal(new[] { "Ctrl+F12", "", "", "", "" }, old.Hotkeys);
+        Assert.Equal(new[] { "Ctrl+F12", "", "", "", "", "" }, old.Hotkeys);
         Store().SaveSettings(old);
         Assert.DoesNotContain("HotkeyShowAll", System.IO.File.ReadAllText(path)); // 정하지 않은 것은 적지 않는다
-        old.Hotkeys = new[] { "", "Ctrl+Alt+A", "", "Ctrl+Alt+L", "Ctrl+Alt+K" };
+        old.Hotkeys = new[] { "", "Ctrl+Alt+A", "", "Ctrl+Alt+P", "Ctrl+Alt+L", "Ctrl+Alt+K" };
         Store().SaveSettings(old);
         var text = System.IO.File.ReadAllText(path);
         Assert.Contains("\"Hotkey\":\"\"", text); // 1.1.0 은 이 항목을 읽는다. 없으면 지운 단축키가 기본값으로 되살아난다
         var again = Store().LoadSettings();
-        Assert.Equal(new[] { "", "Ctrl+Alt+A", "", "Ctrl+Alt+L", "Ctrl+Alt+K" }, again.Hotkeys);
+        Assert.Equal(new[] { "", "Ctrl+Alt+A", "", "Ctrl+Alt+P", "Ctrl+Alt+L", "Ctrl+Alt+K" }, again.Hotkeys);
         Assert.Equal("dark", again.Theme);
-        Assert.Equal(new[] { "Ctrl+Alt+N", "", "", "", "" }, new Settings().Hotkeys);
+        Assert.Equal(new[] { "Ctrl+Alt+N", "", "", "", "", "" }, new Settings().Hotkeys);
         System.IO.File.WriteAllText(path, "{\"Hotkey\":null,\"HotkeyLock\":null}");
-        Assert.Equal(new[] { "", "", "", "", "" }, Store().LoadSettings().Hotkeys);
+        Assert.Equal(new[] { "", "", "", "", "", "" }, Store().LoadSettings().Hotkeys);
     }
 
     [Fact]

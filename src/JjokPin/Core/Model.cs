@@ -120,19 +120,19 @@ namespace JjokPin.Core
 
         [DataMember] public string Hotkey = "Ctrl+Alt+N";
         // 1.1.0 에는 없던 항목. 비어 있으면 단축키가 없다. 파일에는 정한 것만 적는다
-        [DataMember(EmitDefaultValue = false)] public string HotkeyShowAll, HotkeyHideAll, HotkeyList, HotkeyLock;
+        [DataMember(EmitDefaultValue = false)] public string HotkeyShowAll, HotkeyHideAll, HotkeyPinAll, HotkeyList, HotkeyLock;
 
-        public static readonly string[] HotkeyNames = { "새 메모", "모두 보이기", "모두 숨기기", "노트 목록", "쪽핀 잠그기" };
+        public static readonly string[] HotkeyNames = { "새 메모", "모두 보이기", "모두 숨기기", "모두 위에 고정", "노트 목록", "쪽핀 잠그기" };
 
         /// <summary>HotkeyNames 와 같은 순서. 없으면 빈 글.</summary>
         public string[] Hotkeys
         {
-            get => System.Array.ConvertAll(new[] { Hotkey, HotkeyShowAll, HotkeyHideAll, HotkeyList, HotkeyLock }, k => k ?? "");
+            get => System.Array.ConvertAll(new[] { Hotkey, HotkeyShowAll, HotkeyHideAll, HotkeyPinAll, HotkeyList, HotkeyLock }, k => k ?? "");
             set
             {
                 Hotkey = value[0]; // 1.1.0 도 읽는 항목이라 지웠어도 빈 글로 남긴다
                 var rest = System.Array.ConvertAll(value, k => string.IsNullOrEmpty(k) ? null : k);
-                HotkeyShowAll = rest[1]; HotkeyHideAll = rest[2]; HotkeyList = rest[3]; HotkeyLock = rest[4];
+                HotkeyShowAll = rest[1]; HotkeyHideAll = rest[2]; HotkeyPinAll = rest[3]; HotkeyList = rest[4]; HotkeyLock = rest[5];
             }
         }
 

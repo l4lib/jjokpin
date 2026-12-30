@@ -67,7 +67,7 @@ static partial class WindowCheck
             File.WriteAllText(Path.Combine(dir, "notes", "n" + i + ".md"), "secret" + i + "\r\nbody");
             File.WriteAllText(Path.Combine(dir, "notes", "n" + i + ".json"), "{\"X\":" + (20 + i * 120) + ",\"Y\":" + (20 + i * 40) + ",\"Width\":300,\"Height\":260,\"Hidden\":" + (i == 3 ? "true" : "false") + "}");
         }
-        File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"Hotkey\":\"Ctrl+Alt+N\",\"HotkeyShowAll\":\"Ctrl+Alt+A\",\"HotkeyHideAll\":\"Ctrl+Alt+H\",\"HotkeyList\":\"Ctrl+Alt+L\",\"HotkeyLock\":\"Ctrl+Alt+K\"}");
+        File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"Hotkey\":\"Ctrl+Alt+N\",\"HotkeyShowAll\":\"Ctrl+Alt+A\",\"HotkeyHideAll\":\"Ctrl+Alt+H\",\"HotkeyPinAll\":\"Ctrl+Alt+P\",\"HotkeyList\":\"Ctrl+Alt+L\",\"HotkeyLock\":\"Ctrl+Alt+K\"}");
         using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset))
         {
             using (var app = new TrayApp(store, signal))
@@ -104,6 +104,7 @@ static partial class WindowCheck
                     { "hotkey: new note", () => Keys2(Keys.ControlKey, Keys.Menu, Keys.N) },
                     { "hotkey: show all", () => Keys2(Keys.ControlKey, Keys.Menu, Keys.A) },
                     { "hotkey: hide all", () => Keys2(Keys.ControlKey, Keys.Menu, Keys.H) },
+                    { "hotkey: pin all", () => Keys2(Keys.ControlKey, Keys.Menu, Keys.P) },
                     { "hotkey: list", () => Keys2(Keys.ControlKey, Keys.Menu, Keys.L) },
                     { "hotkey: lock", hotkey },
                     { "tray double click", () => typeof(NotifyIcon).GetMethod("OnMouseDoubleClick", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(tray, new object[] { new MouseEventArgs(MouseButtons.Left, 2, 0, 0, 0) }) },
@@ -117,7 +118,7 @@ static partial class WindowCheck
                     Check(way.Key + ": only the password window", asked == 1 && leaks == "" && app.AppLocked && forms.Length == Forms(app).Count, "asked " + asked + ", seen: " + leaks);
                     if (way.Key == "tray menu: open") Check("the password window names no note and no number", !words.Contains("secret") && !words.Any(char.IsDigit), words);
                 }
-                Check("hide all while locked changed nothing", !forms[0].Note.Meta.Hidden);
+                Check("hide all and pin all while locked changed nothing", !forms[0].Note.Meta.Hidden && !forms.Any(f => f.Note.Meta.TopMost));
 
                 var wrong = "";
                 var seen = Leaks(() => Asked(p => { Type("nope"); Key(Keys.Enter); wrong = Field<Label>(p, "error").Text; Cancel(p); }, () => Call(app, "UnlockApp")));
