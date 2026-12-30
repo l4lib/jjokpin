@@ -39,6 +39,8 @@ public class ReleaseTests
     [InlineData("{\"tag_name\":\"v99999999999.0.0\"}")]
     [InlineData("{\"tag_name\":\"v1.3")]
     [InlineData("{\"tag_name\":\"v９.0.0\"}")]
+    [InlineData("{\"tag_name\":\"v1.3.0\",],\"id\":1}")] // IndexOutOfRangeException
+    [InlineData("\0\"tag_name\":\"v1.3.0\"}")] // XmlException
     public void Parse_refusesWhatItCannotRead(string json) => Assert.Null(Read(json));
 
     [Theory]

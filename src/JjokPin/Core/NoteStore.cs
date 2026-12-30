@@ -38,7 +38,8 @@ namespace JjokPin.Core
             File.Delete(probe);
         }
 
-        public List<Note> LoadAll()
+        /// <param name="unread">주면, 다른 프로그램이 쓰고 있는 등으로 읽지 못한 메모는 건너뛰고 파일 이름을 여기에 넣는다. 없으면 예외.</param>
+        public List<Note> LoadAll(List<string> unread = null)
         {
             var list = new List<Note>();
             if (!Directory.Exists(NotesDir)) return list;
@@ -49,22 +50,28 @@ namespace JjokPin.Core
             ids.Sort(StringComparer.Ordinal);
             foreach (var id in ids)
             {
-                var note = new Note { Id = id, Encrypted = locked.Contains(id) };
-                var path = PathOf(note);
-                if (note.Encrypted) note.HasPlainCopy = plain.Contains(id);
-                else
+                try
                 {
-                    var data = File.ReadAllBytes(path);
-                    var text = Decode(data);
-                    note.ReadOnly = text == null;
-                    note.Text = note.SavedText = NormalizeNewlines(text ?? Utf8.GetString(data).Replace('\0', '\uFFFD'));
+                    var note = new Note { Id = id, Encrypted = locked.Contains(id) };
+                    var path = PathOf(note);
+                    if (note.Encrypted) note.HasPlainCopy = plain.Contains(id);
+                    else
+                    {
+                        var data = File.ReadAllBytes(path);
+                        var text = Decode(data);
+                        note.ReadOnly = text == null;
+                        note.Text = note.SavedText = NormalizeNewlines(text ?? Utf8.GetString(data).Replace('\0', '\uFFFD'));
+                    }
+                    note.Modified = File.GetLastWriteTime(path);
+                    note.Unwritable = Protected(path);
+                    var look = Path.Combine(NotesDir, id + ".json");
+                    note.Meta = ReadJson<NoteMeta>(look) ?? new NoteMeta();
+                    if (note.Encrypted) broken.Remove(look); // 잠긴 메모의 것은 깨졌어도 따로 남기지 않는다. 제목이 읽히는 채로 남을 수 있다
+                    if (!note.Encrypted) note.Title = NoteMeta.CleanTitle(note.Meta.Title);
+                    note.Meta.Title = null; // 잠긴 메모의 제목은 잠긴 파일 안의 것만 믿는다
+                    list.Add(note);
                 }
-                note.Modified = File.GetLastWriteTime(path);
-                note.Unwritable = Protected(path);
-                note.Meta = ReadJson<NoteMeta>(Path.Combine(NotesDir, id + ".json")) ?? new NoteMeta();
-                if (!note.Encrypted) note.Title = NoteMeta.CleanTitle(note.Meta.Title);
-                note.Meta.Title = null; // 잠긴 메모의 제목은 잠긴 파일 안의 것만 믿는다
-                list.Add(note);
+                catch (Exception e) when (unread != null && (e is IOException || e is UnauthorizedAccessException)) { unread.Add(id + (locked.Contains(id) ? Locked : Plain)); }
             }
             return list;
         }
@@ -319,6 +326,7 @@ namespace JjokPin.Core
                 var look = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? ReadJson<NoteMeta>(path) : null;
                 if (look == null) { Delete(path); continue; }
                 look.Title = null;
+                broken.Remove(path); // 끝이 잘린 파일이어도 따로 남기지 않는다. 제목이 읽히는 채로 남는다
                 WriteAtomic(path, ToJson(look));
             }
         }
@@ -351,10 +359,11 @@ namespace JjokPin.Core
             try { Save(note); }
             catch (IOException e) when (DiskFull(e))
             {
-                // 옮기는 데는 새 공간이 들지 않는다. 지금 글이 파일에 다 있으면 모양만 옛것인 채로 옮긴다
+                // 옮기는 데는 새 공간이 들지 않는다. 지금 글과 제목이 파일에 다 있으면 모양만 옛것인 채로 옮긴다
                 var path = PathOf(note);
                 var exists = File.Exists(path);
-                if (exists ? !note.Sealed && note.Text != note.SavedText : note.Sealed || note.Text.Trim().Length > 0) throw;
+                if (exists ? !note.Sealed && (note.Text != note.SavedText || note.Title != (note.Encrypted ? note.SavedTitle : TitleIn(NotesDir, note.Id)))
+                    : note.Sealed || note.Text.Trim().Length > 0 || note.Title != null) throw;
                 // 이 메모를 쓰다 실패한 임시 파일. 두면 지운 글이 다음에 켤 때 되살아날 수 있다
                 foreach (var tmp in new[] { path + ".tmp", Path.Combine(NotesDir, note.Id + ".json.tmp") })
                     if (writing.Contains(tmp)) Delete(tmp);
@@ -451,17 +460,19 @@ namespace JjokPin.Core
             || e is TargetInvocationException && e.InnerException != null && BadJson(e.InnerException); // .NET 대체품(wine-mono)은 감싸서 낸다
 
         // 깨진 JSON 은 기본값을 쓴다(글 파일은 그대로 남는다)
-        /// <param name="whole">끝이 } 로 닫히지 않았으면 깨진 것으로 본다. 값 하나가 끝난 자리에서 잘린 파일은 오류 없이 읽히고, 뒤의 항목만 말없이 기본값이 된다.</param>
+        // 값 하나가 끝난 자리에서 잘린 파일은 오류 없이 읽히고, 뒤의 항목만 말없이 기본값이 된다. 끝이 } 로 닫히지 않았으면 읽은 값은 쓰되 원본을 남긴다
+        /// <param name="whole">끝이 } 로 닫히지 않았으면 읽은 값도 쓰지 않는다.</param>
         T ReadJson<T>(string path, bool whole = false) where T : class
         {
             if (!File.Exists(path)) return null;
             try
             {
-                if (whole && !File.ReadAllText(path).TrimEnd().EndsWith("}", StringComparison.Ordinal)) throw new FormatException();
+                var closed = File.ReadAllText(path).TrimEnd().EndsWith("}", StringComparison.Ordinal);
+                if (whole && !closed) throw new FormatException();
                 using (var f = File.OpenRead(path))
                 {
                     var value = (T)new DataContractJsonSerializer(typeof(T)).ReadObject(f);
-                    broken.Remove(path);
+                    if (closed) broken.Remove(path); else broken.Add(path);
                     return value;
                 }
             }

@@ -1,12 +1,12 @@
 # 창 시험을 하나씩 돌리고 결과를 out 폴더에 적는다. 멈추면 그때 화면을 찍고 끈다. 진짜 윈도우용(.github/workflows/windows.yml)
 param([string[]] $Parts, [string] $Label)
 $exe = (Resolve-Path 'tests/WindowCheck/bin/Release/net48/WindowCheck.exe').Path
-New-Item -ItemType Directory -Force out | Out-Null
+New-Item -ItemType Directory -Force out/screens | Out-Null
 $bad = 0
 $rows = @()
 foreach ($part in $Parts) {
     $log = "out/$part.txt"
-    $list = if ($part -eq 'shots') { 'shots', 'out/screens' } else { , $part }
+    $list = if ($part -in 'shots', 'small') { $part, 'out/screens' } else { , $part }
     $run = Start-Process $exe -ArgumentList $list -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "out/$part-error.txt"
     $null = $run.Handle # 이것을 읽어 두어야 끝난 뒤 ExitCode 가 남는다
     if ($run.WaitForExit(240000)) {

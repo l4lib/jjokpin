@@ -334,6 +334,8 @@ static partial class WindowCheck
                 Check("server error: says so", says().Contains("500"), says());
                 press(FakeServer.Ok("<html>login</html>"));
                 Check("not an answer: says so", says().Contains("읽지 못했습니다"), says());
+                press(FakeServer.Ok("\0{\"tag_name\":\"v99.0.1\"}"));
+                Check("odd bytes: says so, the button works again", says().Contains("읽지 못했습니다") && !Field<bool>(p, "busy"), says());
                 press("HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{\"tag");
                 Check("cut in the middle: says so", says().Contains("확인하지 못"), says());
                 server.Dispose();

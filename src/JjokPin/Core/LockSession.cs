@@ -34,6 +34,8 @@ namespace JjokPin.Core
         readonly Vault vault;
         readonly ILockView view;
         int locks; // LockNow 가 불린 횟수. 창을 띄우기 전과 다르면 그사이 잠긴 것이다
+        /// <summary>암호를 확인한 때와 다르면, 암호 창이 닫히는 사이에 잠긴 것이다. 받은 암호를 쓰지 않는다.</summary>
+        public int Locks => locks;
 
         /// <summary>전체 잠금을 푼 동안에만 있다. 고른 메모 방식에서는 마스터 키를 들고 있지 않는다.</summary>
         public Keyring Ring;
@@ -63,7 +65,7 @@ namespace JjokPin.Core
         public OpenResult Open(Note note, Keyring keys, string password = null)
         {
             try { return vault.Open(note, keys, password); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return OpenResult.Damaged; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return OpenResult.Unreadable; }
         }
 
         /// <summary>멈췄던 일을 마저 한다. 실패한 이유를 돌려주며, 알림은 할 일을 다 한 뒤에 띄워야 한다.</summary>

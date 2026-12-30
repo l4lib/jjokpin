@@ -43,6 +43,10 @@ namespace JjokPin.Core
 
         public string LostNotice => "잠금 정보 파일(lock.key)이 없거나 깨졌습니다. " + (Mode == LockMode.All ? "지금은 전체 잠금으로 보고 있습니다. " : "")
             + "암호를 한 번 넣으면 다시 만듭니다. 그 뒤 설정에서 잠금 방식을 확인해 주세요.";
+        /// <summary>암호를 바꾸다 멈춘 기록이 깨져, 지금 넣은 암호로 맞추지 못하고 다른 암호로 잠긴 채 남은 메모 수(휴지통 포함).</summary>
+        public int OtherPassword { get; private set; }
+        bool journalBroken;
+
         /// <summary>휴지통에 있는 잠긴 메모 수.</summary>
         public int LockedTrash => NoteStore.Ids(store.TrashDir, NoteStore.Locked).Count;
 
@@ -138,15 +142,22 @@ namespace JjokPin.Core
         public Keyring Unlock(string password, IEnumerable<Note> notes = null)
         {
             var journal = ReadJournal();
-            if (journal != null) return FinishChange(password, journal, notes ?? new Note[0]);
+            if (journal != null)
+            {
+                var finished = FinishChange(password, journal, notes ?? new Note[0]);
+                if (finished != null) return finished;
+            }
 
             byte[] payload;
             var file = ReadKeyFile();
             if (file != null)
             {
                 var master = Derive(password, file);
-                return master != null && Opens(file, master, out payload) ? new Keyring(master) : null;
+                if (master == null || !Opens(file, master, out payload)) return null;
+                if (File.Exists(JournalPath)) JournalUseless(master);
+                return new Keyring(master);
             }
+            if (journal != null && journal.Whole) return null;
             // lock.key 가 없으면 메모 파일로 암호를 확인하고 lock.key 를 다시 만든다
             var tried = new List<MasterKey>();
             foreach (var id in NoteStore.Ids(store.NotesDir, NoteStore.Locked))
@@ -403,11 +414,11 @@ namespace JjokPin.Core
                 {
                     var added = Settle(store.NotesDir, note.Id, keys);
                     note.HasPlainCopy = File.Exists(Path.Combine(store.NotesDir, note.Id + NoteStore.Plain));
-                    if (added != null) notes.Add(store.LoadAll().Single(n => n.Id == added));
+                    if (added != null) Bring(new[] { added }, notes, failed);
                 });
             if (Mode == LockMode.All) foreach (var note in notes.Where(n => !n.Encrypted).ToArray()) Try(failed, () => Lock(note, keys));
             var rescued = LockLeftovers(store.NotesDir, keys, failed);
-            if (rescued.Count > 0) notes.AddRange(store.LoadAll().Where(n => rescued.Contains(n.Id)));
+            Bring(rescued, notes, failed);
             if (Mode != LockMode.All) return failed;
 
             var lockedTrash = new HashSet<string>(NoteStore.Ids(store.TrashDir, NoteStore.Locked), StringComparer.OrdinalIgnoreCase);
@@ -422,6 +433,16 @@ namespace JjokPin.Core
             LockLeftovers(store.TrashDir, keys, failed);
             Try(failed, () => { HideTitles(store.NotesDir, true); HideTitles(store.TrashDir, true); });
             return failed;
+        }
+
+        // 따로 나눈 메모를 읽어 notes 에 넣는다. 다른 프로그램이 쓰고 있는 파일이 있어도 나머지는 연다
+        void Bring(ICollection<string> ids, List<Note> notes, List<string> failed)
+        {
+            if (ids.Count == 0) return;
+            var unread = new List<string>();
+            Try(failed, () => notes.AddRange(store.LoadAll(unread).Where(n => ids.Contains(n.Id))));
+            foreach (var name in unread.Where(u => ids.Contains(Path.GetFileNameWithoutExtension(u))))
+                failed.Add("따로 나눈 메모를 읽지 못했습니다. 파일은 그대로 있고, 쪽핀을 다시 켜면 보입니다: " + name);
         }
 
         static void Try(List<string> failed, Action work)
@@ -487,7 +508,9 @@ namespace JjokPin.Core
             RequireNoJournal();
             WriteKeyFile(LockMode.Selected, keys.Current);
             var failed = UnprotectAll(keys, notes.Where(n => n.Encrypted).ToArray());
-            if (failed.Count > 0 || NoteStore.Ids(store.NotesDir, NoteStore.Locked).Count > 0) return failed;
+            var left = NoteStore.Ids(store.NotesDir, NoteStore.Locked).Count;
+            if (failed.Count == 0 && left > 0) failed.Add("켤 때 읽지 못한 잠긴 메모가 " + left + "개 있어 잠금을 끄지 않았습니다. 쪽핀을 다시 켜고 해 주세요.");
+            if (failed.Count > 0) return failed;
             store.Delete(KeyPath);
             Mode = LockMode.Off;
             return failed;
@@ -495,21 +518,46 @@ namespace JjokPin.Core
 
         // ── 암호 바꾸기 ──
 
-        sealed class Journal { public byte[] ByNew, ByOld; }
+        /// <summary>두 상자. 한쪽이 깨져도 남은 쪽의 암호를 넣으면 다른 쪽 키가 나와 마저 할 수 있다. Whole: 둘 다 머리 부분은 읽힌다.</summary>
+        sealed class Journal { public byte[] ByNew, ByOld; public bool Whole; }
+        const int JournalHalf = LockFile.EnvelopeSize + 16 + 48 + 32; // 키 하나(32)를 담은 상자의 크기는 늘 같다
 
         Journal ReadJournal()
         {
             if (!File.Exists(JournalPath)) return null;
             var data = File.ReadAllBytes(JournalPath);
-            var half = data.Length / 2; // 두 상자의 크기는 늘 같다
-            var journal = new Journal { ByNew = data.Take(half).ToArray(), ByOld = data.Skip(half).ToArray() };
+            var journal = new Journal { ByNew = data.Take(JournalHalf).ToArray(), ByOld = data.Skip(JournalHalf).ToArray() };
             byte kind; byte[] fresh, old, now; int count;
-            if (!LockFile.TryReadHead(journal.ByNew, out kind, out fresh, out count) || !LockFile.TryReadHead(journal.ByOld, out kind, out old, out count)) return null;
+            bool hasNew = LockFile.TryReadHead(journal.ByNew, out kind, out fresh, out count), hasOld = LockFile.TryReadHead(journal.ByOld, out kind, out old, out count);
+            if (!hasNew && !hasOld) return null;
+            journal.Whole = hasNew && hasOld;
             // lock.key 가 이미 새 암호로 바뀌었으면 일은 끝났고 기록만 남은 것이다
             var file = ReadKeyFile();
-            if (file == null || !LockFile.TryReadHead(file, out kind, out now, out count) || !now.SequenceEqual(fresh)) return journal;
+            if (file == null || !LockFile.TryReadHead(file, out kind, out now, out count)) return journal;
+            if (!hasNew) return now.SequenceEqual(old) ? journal : null;
+            if (!now.SequenceEqual(fresh)) return journal;
             DropJournal();
             return null;
+        }
+
+        // 암호는 lock.key 와 맞는데 기록으로는 마저 할 수 없다: 기록이 깨졌다. 다른 암호로 잠긴 메모가 없으면 기록을 지우고, 있으면 세어 두어 알리게 한다.
+        // 기록은 남긴다. 나머지 반쪽이 멀쩡하면 다른 암호를 넣었을 때 마저 할 수 있다
+        void JournalUseless(MasterKey master)
+        {
+            var others = 0;
+            try
+            {
+                foreach (var dir in new[] { store.NotesDir, store.TrashDir })
+                    foreach (var id in NoteStore.Ids(dir, NoteStore.Locked))
+                    {
+                        byte kind; byte[] salt; int count;
+                        if (LockFile.TryReadHead(File.ReadAllBytes(Path.Combine(dir, id + NoteStore.Locked)), out kind, out salt, out count) && !salt.SequenceEqual(master.Salt)) others++;
+                    }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { journalBroken = true; return; } // 다 보지 못했으면 지우지 않는다
+            OtherPassword = others;
+            journalBroken = others > 0;
+            if (others == 0) DropJournal();
         }
 
         // 못 지워도 괜찮다. lock.key 가 새 암호이면 다음에 읽을 때 다시 지운다
@@ -522,7 +570,7 @@ namespace JjokPin.Core
         // 암호 바꾸기가 끝나지 않았을 때 다른 일을 시작하면 옛 암호로 감싼 메모가 남는다
         void RequireNoJournal()
         {
-            if (ReadJournal() != null) throw new IOException("지난번 암호 바꾸기가 아직 끝나지 않았습니다. 저장 폴더를 확인하고 다시 해 주세요.");
+            if (!journalBroken && ReadJournal() != null) throw new IOException("지난번 암호 바꾸기가 아직 끝나지 않았습니다. 저장 폴더를 확인하고 다시 해 주세요.");
         }
 
         /// <summary>
@@ -535,6 +583,7 @@ namespace JjokPin.Core
             var old = keys.Current;
             var fresh = MasterKey.Create(password, iterations);
             store.WriteAtomic(JournalPath, LockFile.Seal(LockFile.JournalKind, fresh, old.Key).Concat(LockFile.Seal(LockFile.JournalKind, old, fresh.Key)).ToArray());
+            journalBroken = false;
             keys.Keys.Add(fresh); // 도중에 실패해도 이미 바꾼 메모를 계속 열 수 있게
             skipped = Rewrap(old, fresh, notes);
             WriteKeyFile(Mode, fresh);
@@ -553,13 +602,22 @@ namespace JjokPin.Core
                 other = journal.ByOld;
                 if (!Opens(journal.ByNew, target, out key)) return null;
             }
+            else
+            {
+                // 끝나지 않은 바꾸기에서는 lock.key 가 늘 옛 암호 쪽이다. 아니면 이미 끝났고 기록만 남은 것이니 옛 암호로 되돌리지 않는다
+                byte[] now;
+                var file = ReadKeyFile();
+                if (file != null && LockFile.TryReadHead(file, out kind, out now, out count) && !now.SequenceEqual(target.Salt)) return null;
+            }
             LockFile.TryReadHead(other, out kind, out salt, out count);
-            var from = new MasterKey(salt, count, key);
+            var from = new MasterKey(salt ?? new byte[16], count, key); // 다른 쪽 상자가 깨졌으면 소금값은 모르지만 키는 맞다
             try
             {
                 Rewrap(from, target, notes);
                 WriteKeyFile(Mode, target);
                 DropJournal();
+                OtherPassword = 0;
+                journalBroken = false;
                 return new Keyring(target);
             }
             // 아직 못 끝냈으면 기록을 남기고 두 키를 모두 쓴다. 다음에 다시 이어 한다
@@ -578,7 +636,8 @@ namespace JjokPin.Core
                     if (!LockFile.TryReadHead(data, out kind, out salt, out count)) { skipped.Add(id + NoteStore.Locked); continue; }
                     if (salt.SequenceEqual(to.Salt)) continue;
                     byte[] envelope, key, payload;
-                    if (!salt.SequenceEqual(from.Salt) || LockFile.Open(data, from, out envelope, out key, out payload) != OpenResult.Ok)
+                    // 소금값이 아니라 키로 확인한다. 기록이 깨졌으면 from 의 소금값은 믿을 수 없다
+                    if (LockFile.Open(data, from, out envelope, out key, out payload) != OpenResult.Ok)
                     {
                         skipped.Add(id + NoteStore.Locked);
                         continue;

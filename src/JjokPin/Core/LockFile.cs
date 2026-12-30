@@ -63,7 +63,8 @@ namespace JjokPin.Core
         }
     }
 
-    public enum OpenResult { Ok, WrongPassword, Damaged }
+    /// <summary>Unreadable: 파일을 읽지 못했다(다른 프로그램이 쓰는 중 등). 깨졌는지는 알 수 없다.</summary>
+    public enum OpenResult { Ok, WrongPassword, Damaged, Unreadable }
 
     /// <summary>
     /// 암호화한 파일 하나. 여는 데 필요한 것이 모두 들어 있어 다른 파일이 없어져도 암호만 알면 열린다.

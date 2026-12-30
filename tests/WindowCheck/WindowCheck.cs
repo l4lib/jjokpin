@@ -269,7 +269,7 @@ static partial class WindowCheck
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         // 윈폼의 오류 창이 떠서 멈추지 않게 적고 끝낸다
         Application.ThreadException += (s, e) => { Console.WriteLine("FAIL exception " + e.Exception); Environment.Exit(failed + 1); };
-        // 인자 lock 은 잠그기만, list 는 목록 메뉴만, keys 는 다시 잠그기 알림과 단축키만, shut 은 쪽핀 잠금만, settings 는 트레이 메뉴와 설정만, pin 은 모두 고정만, rest 는 나머지만. 없으면 모두
+        // 인자 lock 은 잠그기만, list 는 목록 메뉴만, keys 는 다시 잠그기 알림과 단축키만, shut 은 쪽핀 잠금만, settings 는 트레이 메뉴와 설정만, pin 은 모두 고정만, fault 는 쓰는 중인 파일과 저장 실패만, small 은 노트 목록의 크기만, rest 는 나머지만. 없으면 모두
         var part = args.FirstOrDefault();
         if (part == "shots") { Shots(args[1]); Console.WriteLine("failed " + failed); return failed; } // 그림만: shots <폴더>
         if (part == "typist") { Typist(args[1]); return 0; }
@@ -282,6 +282,8 @@ static partial class WindowCheck
         if (part == null || part == "settings") Settles();
         if (part == null || part == "pin") Pins();
         if (part == null || part == "list" || part == "keys") Lists(part != "keys", part != "list");
+        if (part == null || part == "fault") Faults();
+        if (part == null || part == "small") Small(args.Skip(1).FirstOrDefault());
         if (part != null && part != "rest") { Console.WriteLine("failed " + failed); return failed; }
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-window-" + Guid.NewGuid().ToString("N"));
         var store = new NoteStore(dir);

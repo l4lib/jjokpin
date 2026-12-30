@@ -96,9 +96,15 @@ namespace JjokPin
 
             if (AppLocked && !vault.HasPassword) FreeApp(); // 확인할 암호가 없다
             var rescued = vault.Mode == LockMode.All ? 0 : store.Rescue();
-            foreach (var note in store.LoadAll()) Open(note);
+            var unread = new List<string>();
+            foreach (var note in store.LoadAll(unread)) Open(note);
             if (rescued > 0) Say("지난번에 저장하다 멈춘 글 " + rescued + "개를 메모로 되살렸습니다. 원래 메모는 그대로 있습니다.");
-            if (forms.Count == 0 && vault.Mode != LockMode.All && !AppLocked) NewNote();
+            if (unread.Count > 0)
+            {
+                var text = "다른 프로그램이 쓰고 있는 등의 까닭으로 메모 " + unread.Count + "개를 읽지 못했습니다. 파일은 그대로 있습니다. 그 프로그램을 닫고 쪽핀을 다시 켜면 보입니다.\n\n" + Short(unread);
+                if (AppLocked) held.Add(text); else Notice("읽지 못한 메모가 있습니다", text);
+            }
+            else if (forms.Count == 0 && vault.Mode != LockMode.All && !AppLocked) NewNote();
 
             showWait = ThreadPool.RegisterWaitForSingleObject(showSignal,
                 (o, timedOut) => { if (!ui.IsDisposed) ui.BeginInvoke((Action)ShowAll); }, null, Timeout.Infinite, false);
@@ -211,10 +217,16 @@ namespace JjokPin
             foreach (var f in forms) f.ApplyLook();
         }
 
+        string settingsError; // 설정을 저장하지 못한 이유. 저장했으면 null
+
         void SaveSettings()
         {
-            try { store.SaveSettings(settings); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { SaveFailed(e); }
+            try { store.SaveSettings(settings); settingsError = null; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                settingsError = e.Message;
+                if (Settling == null) SaveFailed(e); // 설정 창에서는 Apply 가 알린다
+            }
         }
 
         /// <summary>정해 둔 단축키를 모두 등록한다. 쓸 수 없는 것은 한 번에 알린다.</summary>
@@ -250,7 +262,7 @@ namespace JjokPin
 
         bool startsWithWindows;
 
-        /// <summary>설정 창에서 확인을 눌렀을 때. 잠금 방식을 바꾸지 못했으면 아무것도 바꾸지 않고 창을 그대로 둔다.</summary>
+        /// <summary>설정 창에서 확인을 눌렀을 때. 잠금 방식을 바꾸지 못했으면 아무것도 바꾸지 않고 창을 그대로 둔다. 저장하지 못했을 때도 창을 닫지 않는다.</summary>
         bool Apply(SettingsForm dialog)
         {
             if (!ApplyLock(dialog)) return false; // 암호를 묻다 그만둘 수 있으므로 먼저
@@ -266,7 +278,9 @@ namespace JjokPin
             SaveSettings();
             if (newLook) foreach (var f in forms) f.ApplyLook();
             SetTheme(look.Dark);
-            return true;
+            if (settingsError == null) return true;
+            Tell(dialog, "설정을 저장하지 못했습니다. 바꾼 것은 지금은 적용되지만, 쪽핀을 다시 켜면 예전 설정으로 돌아갑니다. 저장할 수 있게 한 뒤 확인을 다시 눌러 주세요.\n\n" + settingsError);
+            return false;
         }
 
         void Balloon(string text) => tray.ShowBalloonTip(5000, "쪽핀", text, ToolTipIcon.Warning);

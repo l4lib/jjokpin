@@ -56,6 +56,11 @@ namespace JjokPin
         int Narrow => Math.Max(0, Px(940) - ClientSize.Width);
         // 화면이 낮으면 맨 아래 안내 글을 닫기 단추와 함께 올린다
         int Short => Math.Max(0, Px(610) - ClientSize.Height);
+        // 줄 하나도 다 보이지 않을 만큼 낮으면 제목과 설명을 빼고 그만큼 올린다(배율 100% 로 센 값)
+        int Lift => ClientSize.Height < Px(368) ? 85 : 0;
+        // 검색 칸. 글을 칠 수 없을 만큼 좁아지면 체크 상자 바로 앞까지 넓힌다. 그래도 좁으면 체크 상자를 뺀다(숨긴 메모도 나온다)
+        bool Tiny => ClientSize.Width < Px(321);
+        int SearchBox => Narrow <= Px(324) ? Px(500) - Narrow : ClientSize.Width - Px(Tiny ? 72 : 225);
 
         public ListForm(TrayApp app, Func<IEnumerable<NoteForm>> notes, Func<Reveal> reveal, bool hideFromCapture) : base("쪽핀 노트 목록", 940, 610)
         {
@@ -66,16 +71,16 @@ namespace JjokPin
             var w = ClientSize.Width;
             var h = ClientSize.Height;
             search = new TextBox { BorderStyle = BorderStyle.None, Font = small, BackColor = BackColor, ForeColor = Ink, AccessibleName = "제목이나 내용 검색" };
-            search.Location = new Point(Px(80), Px(97) + (Px(44) - search.PreferredHeight) / 2);
-            search.Width = Px(444) - Narrow;
+            search.Location = new Point(Px(80), Px(97 - Lift) + (Px(44) - search.PreferredHeight) / 2);
+            search.Width = SearchBox - Px(56);
             search.HandleCreated += (s, e) => SendMessage(search.Handle, 0x1501, (IntPtr)1, "제목이나 내용 검색"); // EM_SETCUEBANNER
-            hidden = new RoundCheck { Text = "숨긴 메모 포함", Checked = true, Font = small, Location = new Point(w - Px(166), Px(110)), Size = new Size(Px(126), Px(18)), TextAt = Px(24) };
+            hidden = new RoundCheck { Text = "숨긴 메모 포함", Checked = true, Font = small, Visible = !Tiny, Location = new Point(w - Px(166), Px(110 - Lift)), Size = new Size(Px(126), Px(18)), TextAt = Px(24) };
             hidden.BackColor = Theme.Rgb(Theme.P.SurfaceHover);
             list = new MenuList
             {
                 DrawMode = DrawMode.OwnerDrawVariable, BorderStyle = BorderStyle.None, IntegralHeight = false,
-                BackColor = BackColor, ForeColor = Ink, Location = new Point(Px(36), Px(198)), // 스크롤 막대는 오른쪽 여백에 둔다(생겨도 열이 안 밀리게)
-                Size = new Size(w - Px(72) + SystemInformation.VerticalScrollBarWidth, h - Px(198) - Px(88)),
+                BackColor = BackColor, ForeColor = Ink, Location = new Point(Px(36), Px(198 - Lift)), // 스크롤 막대는 오른쪽 여백에 둔다(생겨도 열이 안 밀리게)
+                Size = new Size(w - Px(72) + SystemInformation.VerticalScrollBarWidth, h - Px(198 - Lift) - Px(88)),
                 AccessibleName = "메모 목록",
             };
             empty = new Label { Font = small, ForeColor = Muted, TextAlign = ContentAlignment.MiddleCenter, Location = list.Location, Size = list.Size, Visible = false };
@@ -225,22 +230,22 @@ namespace JjokPin
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            DrawAt(e.Graphics, "노트 목록", heading, 36, 48, Ink);
-            DrawAt(e.Graphics, "메모를 누르면 앞으로 옵니다. 오른쪽 클릭하면 제목, 색, 잠금 등을 바꿀 수 있어요.", small, 36, 74, Muted);
-            DrawAt(e.Graphics, "메모", strong, 52, 174, Muted);
-            DrawAt(e.Graphics, "색", strong, 654 - (int)(Narrow / Menus.Scale), 174, Muted);
-            DrawAt(e.Graphics, "수정한 시각", strong, 750 - (int)(Narrow / Menus.Scale), 174, Muted);
+            if (Lift == 0) DrawAt(e.Graphics, "노트 목록", heading, 36, 48, Ink);
+            if (Lift == 0) DrawAt(e.Graphics, "메모를 누르면 앞으로 옵니다. 오른쪽 클릭하면 제목, 색, 잠금 등을 바꿀 수 있어요.", small, 36, 74, Muted);
+            DrawAt(e.Graphics, "메모", strong, 52, 174 - Lift, Muted);
+            DrawAt(e.Graphics, "색", strong, 654 - (int)(Narrow / Menus.Scale), 174 - Lift, Muted);
+            DrawAt(e.Graphics, "수정한 시각", strong, 750 - (int)(Narrow / Menus.Scale), 174 - Lift, Muted);
             DrawAt(e.Graphics, "숨긴 메모는 ‘숨긴 메모 포함’을 켜고 ‘다시 보이기’를 누르면 목록에 돌아와요.", small, 36, 558 - (int)(Short / Menus.Scale), Muted);
-            DrawBox(e.Graphics, new Rectangle(Px(36), Px(97), Px(500) - Narrow, Px(44)), Edge, 5);
-            Fill(e.Graphics, Theme.Rgb(Theme.P.SurfaceHover), new Rectangle(ClientSize.Width - Px(181), Px(98), Px(145), Px(42)), 5);
+            DrawBox(e.Graphics, new Rectangle(Px(36), Px(97 - Lift), SearchBox, Px(44)), Edge, 5);
+            if (!Tiny) Fill(e.Graphics, Theme.Rgb(Theme.P.SurfaceHover), new Rectangle(ClientSize.Width - Px(181), Px(98 - Lift), Px(145), Px(42)), 5);
             using (var pen = new Pen(Muted, Menus.Scale * 1.5f))
             {
-                e.Graphics.DrawEllipse(pen, Px(50), Px(111), Px(13), Px(13));
-                e.Graphics.DrawLine(pen, Px(61), Px(122), Px(67), Px(128));
+                e.Graphics.DrawEllipse(pen, Px(50), Px(111 - Lift), Px(13), Px(13));
+                e.Graphics.DrawLine(pen, Px(61), Px(122 - Lift), Px(67), Px(128 - Lift));
             }
             using (var pen = new Pen(Theme.Rgb(Theme.P.Line)))
             {
-                e.Graphics.DrawLine(pen, Px(36), Px(186), ClientSize.Width - Px(36), Px(186));
+                e.Graphics.DrawLine(pen, Px(36), Px(186 - Lift), ClientSize.Width - Px(36), Px(186 - Lift));
                 e.Graphics.DrawLine(pen, Px(36), ClientSize.Height - Px(86), ClientSize.Width - Px(36), ClientSize.Height - Px(86));
             }
         }
