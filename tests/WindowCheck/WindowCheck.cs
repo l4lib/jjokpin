@@ -277,7 +277,6 @@ static partial class WindowCheck
         Watch(Thread.CurrentThread, part);
         // 시험이 던진 오류도 윈도우의 오류 창으로 가면 멈춘 것처럼 보인다
         AppDomain.CurrentDomain.UnhandledException += (s, e) => { Console.WriteLine("FAIL exception " + e.ExceptionObject + Order()); Screenshot(part + "-exception"); Environment.Exit(failed + 1); };
-        if (part == "owner") Owners();
         if (part == null || part == "lock") Locks();
         if (part == null || part == "shut") Shuts();
         if (part == null || part == "settings") Settles();

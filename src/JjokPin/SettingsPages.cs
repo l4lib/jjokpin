@@ -146,8 +146,8 @@ namespace JjokPin
             return link;
         }
 
-        /// <summary>브라우저나 폴더를 열기 전에: 새로 뜨는 창을 설정 창이 가리지 않게 한다.</summary>
-        protected void Outside() { if (FindForm() is Form form) form.TopMost = false; }
+        /// <summary>브라우저나 폴더를 열기 전에: 새로 뜨는 창을 설정 창이 가리지 않게 한다. 윈폼의 TopMost 로 내리면 설정 창의 주인인 메모까지 고정이 풀린다.</summary>
+        protected void Outside() { if (FindForm() is Form form) Desktop.OnTop(form, false, false); }
 
         /// <summary>브라우저로 연다. 열지 못하면 주소를 알린다.</summary>
         protected void Browse(string address)
