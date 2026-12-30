@@ -16,7 +16,23 @@ static partial class WindowCheck
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
 
     static int failed;
-    static void Check(string name, bool ok, string more = "") { if (!ok) failed++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name + " " + more); }
+    static void Check(string name, bool ok, string more = "") { if (!ok) failed++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name + " " + more + (ok ? "" : " [front: " + Front() + "]")); }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder name, int max);
+    [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr hWnd, out int process);
+
+    // 실패했을 때 글자가 가던 창. 다른 프로그램의 창이면 그렇다고 적는다
+    static string Front()
+    {
+        var front = GetForegroundWindow();
+        if (front == IntPtr.Zero) return "none";
+        var kind = new System.Text.StringBuilder(100);
+        var title = new System.Text.StringBuilder(100);
+        GetClassName(front, kind, 100);
+        GetWindowText(front, title, 100);
+        GetWindowThreadProcessId(front, out var process);
+        return (process == Process.GetCurrentProcess().Id ? "ours " : "another program ") + kind + " '" + title + "', focus " + (Form.ActiveForm?.ActiveControl?.GetType().Name ?? "-");
+    }
     static void Pump(int ms) { for (var w = Stopwatch.StartNew(); w.ElapsedMilliseconds < ms; Thread.Sleep(5)) Application.DoEvents(); }
     static T Field<T>(object of, string name) => (T)of.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(of);
     static List<NoteForm> Forms(TrayApp app) => Field<List<NoteForm>>(app, "forms");
@@ -198,6 +214,8 @@ static partial class WindowCheck
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false); // 앱(Program.cs)과 같게. 빠지면 글의 폭을 다르게 잰다
         Console.OutputEncoding = System.Text.Encoding.UTF8;
+        // 윈폼의 오류 창이 떠서 멈추지 않게 적고 끝낸다
+        Application.ThreadException += (s, e) => { Console.WriteLine("FAIL exception " + e.Exception); Environment.Exit(failed + 1); };
         // 인자 lock 은 잠그기만, list 는 목록 메뉴만, keys 는 다시 잠그기 알림과 단축키만, shut 은 쪽핀 잠금만, settings 는 트레이 메뉴와 설정만, pin 은 모두 고정만, rest 는 나머지만. 없으면 모두
         var part = args.FirstOrDefault();
         if (part == "shots") { Shots(args[1]); Console.WriteLine("failed " + failed); return failed; } // 그림만: shots <폴더>

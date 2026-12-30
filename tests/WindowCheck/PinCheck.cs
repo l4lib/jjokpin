@@ -99,7 +99,7 @@ static partial class WindowCheck
                         Check("  still when unpinned", n.All(f => !f.TopMost) && n.Take(3).All(f => Before(box, f.Handle)));
                         hotkey();
                         Check("  and pinned again", n.Take(3).All(f => OnTop(f) && Before(box, f.Handle)) && GetAncestor(WindowFromPoint(Middle(box)), 2) == box);
-                        Key(Keys.Escape);
+                        SendMessage(box, 0x111, (IntPtr)7, IntPtr.Zero); // 아니요. 진짜 윈도우에서는 예/아니요 상자가 Esc 로 닫히지 않는다
                     };
                     once.Start();
                     n[0].AskDelete(list, true);
