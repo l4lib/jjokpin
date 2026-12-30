@@ -43,8 +43,8 @@ namespace JjokPin
                 }
 
                 Application.ThreadException += (s, e) =>
-                    MessageBox.Show("오류가 났습니다. 쓰던 글은 창에 남아 있으니 복사해 두세요.\n\n" + e.Exception.Message,
-                        "쪽핀", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Desktop.Message(null, "오류가 났습니다. 쓰던 글은 창에 남아 있으니 복사해 두세요.\n\n" + e.Exception.Message,
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
                 try
                 {

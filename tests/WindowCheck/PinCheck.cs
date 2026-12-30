@@ -135,6 +135,27 @@ static partial class WindowCheck
                         press();
                         Check("  nor when unpinned", n.Take(3).All(f => !OnTop(f) && Above(form, f)));
                         press();
+                        // 브라우저를 열지 못했을 때. 이때는 설정 창이 고정한 메모 뒤로 내려가 있다
+                        var place = n[0].Bounds;
+                        n[0].Bounds = new Rectangle(370, 200, 700, 500);
+                        var told = 0;
+                        using (var look = new System.Windows.Forms.Timer { Interval = 500 })
+                        {
+                            look.Tick += (s2, e2) =>
+                            {
+                                look.Stop();
+                                told++;
+                                var box = FindWindow("#32770", "쪽핀");
+                                Check("no browser: the box is before the pinned notes", box != IntPtr.Zero && n.Take(3).All(f => up(f) && Before(box, f.Handle)));
+                                Check("  and can be clicked", box != IntPtr.Zero && GetAncestor(WindowFromPoint(Middle(box)), 2) == box);
+                                Key(Keys.Escape);
+                            };
+                            look.Start();
+                            Call(form.General, "Browse", "no-such-program");
+                        }
+                        Pump(200);
+                        Check("  closed: settings are before the notes again", told == 1 && FindWindow("#32770", "쪽핀") == IntPtr.Zero && OnTop(form) && n.Take(3).All(f => Above(form, f)));
+                        n[0].Bounds = place;
                         form.DialogResult = DialogResult.Cancel;
                     };
                     once.Start();

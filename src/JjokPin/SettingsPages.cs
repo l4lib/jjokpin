@@ -126,7 +126,7 @@ namespace JjokPin
             try { System.Diagnostics.Process.Start(address); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception || e is System.IO.FileNotFoundException)
             {
-                MessageBox.Show(FindForm(), "브라우저를 열지 못했습니다. 이 주소를 직접 열어 주세요.\n\n" + address, "쪽핀", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Desktop.Message(FindForm(), "브라우저를 열지 못했습니다. 이 주소를 직접 열어 주세요.\n\n" + address, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
     }
