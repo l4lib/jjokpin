@@ -163,7 +163,18 @@ static partial class WindowCheck
             {
                 var up = OnTop(f);
                 Call(f.General, "Outside");
+                Pump(300);
                 Check("above pinned notes, until something else is opened", up && !OnTop(f));
+                using (var other = new Form { Text = "other" })
+                {
+                    other.Show();
+                    other.Activate();
+                    Pump(200);
+                    Check("stays down while the other window is used", GetForegroundWindow() == other.Handle && !OnTop(f));
+                    f.Activate();
+                    Pump(200);
+                    Check("back to it: above pinned notes again", GetForegroundWindow() == f.Handle && OnTop(f));
+                }
             });
 
             // 업데이트

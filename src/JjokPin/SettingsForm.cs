@@ -62,6 +62,9 @@ namespace JjokPin
 
         public void Go(SettingsTab tab) => side.SelectedIndex = (int)tab;
 
+        // 다른 프로그램을 여느라 내려갔다가 돌아왔다
+        protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (!TopMost) TopMost = true; }
+
         void DrawSide(object sender, DrawItemEventArgs e)
         {
             if (e.Index < 0) return;
