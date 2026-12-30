@@ -135,7 +135,7 @@ namespace JjokPin
             box.KeyDown += (s, e) => sinceUse.Restart();
             box.MouseDown += (s, e) => sinceUse.Restart();
             box.MouseWheel += (s, e) => sinceUse.Restart();
-            Activated += (s, e) => sinceUse.Restart();
+            Activated += (s, e) => { sinceUse.Restart(); if (!app.AppLocked) app.Front = this; }; // 잠그며 감출 때 다음 창이 켜지는 것은 쓴 것이 아니다
             box.MouseWheel += OnWheel;
             ResizeEnd += (s, e) => { RememberBounds(); Touch(); };
             Move += (s, e) => { if (ready) { RememberBounds(); Touch(); } };
@@ -203,6 +203,11 @@ namespace JjokPin
             {
                 if ((int)m.WParam == 2) BeginInvoke((Action)(() => app.AskTitle(this))); // HTCAPTION
                 return;
+            }
+            if (m.Msg == 0x46 && app.AppLocked) // WM_WINDOWPOSCHANGING. 다른 프로그램이 창을 켜라고 해도 켜지 않는다(SWP_SHOWWINDOW 를 뺀다)
+            {
+                var flags = 2 * IntPtr.Size + 16; // WINDOWPOS 의 flags 자리
+                System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, flags, System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, flags) & ~0x40);
             }
             if (m.Msg == 0xA4) return; // 위쪽 바 오른쪽 단추: 창 시스템 메뉴 대신 색 견본
             if (m.Msg == 0xA5) { BeginInvoke((Action)ShowPalette); return; }
@@ -497,7 +502,7 @@ namespace JjokPin
                 form.FillColors((ToolStripDropDownMenu)Colors.DropDown, after);
                 Protect = Item("이 메모 잠그기…", () => app.LockNote(form, by));
                 Unlock = Item("잠금 풀기…", () => app.UnlockNote(form, listed));
-                Relock = Item("지금 잠그기", () => app.LockByHand(form));
+                Relock = Item("이 메모 다시 잠그기", () => app.Relock(form));
                 Title = Item("제목 바꾸기…", () => app.AskTitle(form, true)); // 메뉴를 연 사이에 저절로 잠겼으면 까닭을 알린다
                 Alias = Item("별명…", () => app.AskAlias(form));
                 Unprotect = Item("잠금 없애기…", () => app.UnprotectNote(form));
@@ -511,6 +516,7 @@ namespace JjokPin
                 Protect.Available = !note.Encrypted && app.Vault.Mode != LockMode.All;
                 Unlock.Available = app.Shut(note);
                 Relock.Available = note.Encrypted && !note.Sealed;
+                Relock.Text = app.Vault.Mode == LockMode.All ? "모든 메모 다시 잠그기" : "이 메모 다시 잠그기";
                 Alias.Available = note.Encrypted;
                 Title.Available = !app.Shut(note);
                 Unprotect.Available = note.Encrypted && !note.Sealed && app.Vault.Mode != LockMode.All;
@@ -520,6 +526,7 @@ namespace JjokPin
         /// <summary>삭제할지 묻는다. 메모 창에서는 빈 메모를 묻지 않고 지운다. 목록에서는 다른 줄을 고른 것일 수 있어 늘 묻는다. 잠금 메모는 풀려 있어도 제목을 넣지 않는다(화면 캡처에서 가릴 수 없는 창이다).</summary>
         public void AskDelete(Form by, bool always)
         {
+            if (app.AppLocked) return;
             if (!always && !app.Shut(Note) && Note.Text.Trim().Length == 0 ||
                 MessageBox.Show(by, "‘" + NoteList.WindowTitle(Note, app.Reveal) + "’ 메모를 삭제할까요?\n지운 메모는 trash 폴더에 남아요.", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 if (!discarded) app.Delete(this, by);
@@ -581,6 +588,24 @@ namespace JjokPin
             var old = item.Image;
             item.Image = image;
             old?.Dispose();
+        }
+
+        // 쪽핀이 잠긴 동안에는 어느 길로 불러도 창이 뜨지 않는다. 켤 때도 한 번도 보이지 않는다
+        protected override void SetVisibleCore(bool value) => base.SetVisibleCore(value && !app.AppLocked);
+
+        /// <summary>쪽핀을 잠글 때. 숨긴 메모로 적지 않으므로 풀면 다시 보인다.</summary>
+        public void Cover()
+        {
+            foreach (var m in new[] { menu, palette, edit }) m.Close();
+            Hide();
+        }
+
+        /// <summary>쪽핀을 풀 때. 숨겨 둔 메모는 숨긴 채로 두고, 자리와 겹친 순서는 그대로다.</summary>
+        public void Uncover()
+        {
+            if (Note.Meta.Hidden) return;
+            behind = true;
+            try { Show(); } finally { behind = false; }
         }
 
         bool behind;

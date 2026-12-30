@@ -79,11 +79,12 @@ namespace JjokPin.Core
         }
 
         /// <summary>전체 잠금을 푼다. 취소했거나, 알림을 보는 사이에 다시 잠겼으면 false.</summary>
-        public bool UnlockAll()
+        /// <param name="keys">쪽핀 잠금을 풀며 이미 확인한 암호. 없으면 묻는다.</param>
+        public bool UnlockAll(Keyring keys = null)
         {
             if (Ring != null) return true;
             var left = vault.PlainLeft;
-            var keys = view.AskPassword("쪽핀 잠금 풀기", "모든 메모의 잠금을 풉니다." + (left == 0 ? "" :
+            keys = keys ?? view.AskPassword("쪽핀 잠금 풀기", "모든 메모의 잠금을 풉니다." + (left == 0 ? "" :
                 "\n메모 " + left + "개의 파일은 아직 암호화되지 않았습니다.\n암호를 넣으면 이어서 잠급니다."));
             if (keys == null) return false;
             Ring = keys;

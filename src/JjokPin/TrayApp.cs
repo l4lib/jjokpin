@@ -28,7 +28,7 @@ namespace JjokPin
         /// <summary>새 메모의 글자 크기. 메모 위쪽 바에 100% 로 보인다.</summary>
         public float NormalFont => settings.FontSize;
         ListForm list;
-        readonly ToolStripMenuItem lockNow;
+        readonly ToolStripMenuItem unlockApp, quit;
 
         public TrayApp(NoteStore store, EventWaitHandle showSignal)
         {
@@ -45,7 +45,8 @@ namespace JjokPin
 
             var menu = new ContextMenuStrip();
             var dark = Menus.Item("어두운 테마", (s, e) => SetTheme(!Theme.Dark));
-            lockNow = Menus.Item("지금 잠그기", (s, e) => LockByHand());
+            unlockApp = Menus.Item("쪽핀 풀기…", (s, e) => UnlockApp());
+            quit = Menus.Item("종료", (s, e) => Quit());
             menu.Items.AddRange(new ToolStripItem[]
             {
                 Menus.Heading("쪽핀"), new ToolStripSeparator(),
@@ -53,13 +54,13 @@ namespace JjokPin
                 Menus.Item("모두 보이기", (s, e) => ShowAll()),
                 Menus.Item("모두 숨기기", (s, e) => HideAll()),
                 Menus.Item("노트 목록…", (s, e) => OpenList()),
-                lockNow,
+                Menus.Item("쪽핀 잠그기", (s, e) => LockAppByHand()),
                 new ToolStripSeparator(),
                 Menus.Item("설정…", (s, e) => OpenSettings()),
                 Menus.Item("글꼴…", (s, e) => OpenFonts()),
                 dark,
                 Menus.Item("데이터 폴더 열기", (s, e) => System.Diagnostics.Process.Start(store.Root)),
-                Menus.Item("종료", (s, e) => Quit()),
+                unlockApp, quit,
             });
             float scale;
             using (var g = ui.CreateGraphics()) scale = g.DpiX / 96f;
@@ -73,13 +74,14 @@ namespace JjokPin
             tray = new NotifyIcon { Icon = new Icon(AppIcon, SystemInformation.SmallIconSize), Text = "쪽핀", ContextMenuStrip = menu, Visible = true };
             tray.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowAll(); };
 
-            hotkeys = new HotkeyWindow(NewNote, ShowAll, HideAll, OpenList, () => LockByHand()); // Settings.HotkeyNames 와 같은 순서
+            hotkeys = new HotkeyWindow(NewNote, ShowAll, HideAll, OpenList, LockAppByHand); // Settings.HotkeyNames 와 같은 순서
             RegisterHotkeys();
 
+            if (AppLocked && !vault.HasPassword) FreeApp(); // 확인할 암호가 없다
             var rescued = vault.Mode == LockMode.All ? 0 : store.Rescue();
             foreach (var note in store.LoadAll()) Open(note);
-            if (rescued > 0) Balloon("지난번에 저장하다 멈춘 글 " + rescued + "개를 메모로 되살렸습니다. 원래 메모는 그대로 있습니다.");
-            if (forms.Count == 0 && vault.Mode != LockMode.All) NewNote();
+            if (rescued > 0) Say("지난번에 저장하다 멈춘 글 " + rescued + "개를 메모로 되살렸습니다. 원래 메모는 그대로 있습니다.");
+            if (forms.Count == 0 && vault.Mode != LockMode.All && !AppLocked) NewNote();
 
             showWait = ThreadPool.RegisterWaitForSingleObject(showSignal,
                 (o, timedOut) => { if (!ui.IsDisposed) ui.BeginInvoke((Action)ShowAll); }, null, Timeout.Infinite, false);
@@ -98,6 +100,7 @@ namespace JjokPin
 
         public void NewNote()
         {
+            if (Gate()) return;
             if (vault.Mode == LockMode.All && !session.UnlockAll()) return; // 전체 잠금에서는 새 메모도 처음부터 암호화한다
             // 디스크가 꽉 차 저장하지 못해도 창은 띄운다. 글은 다른 메모처럼 창에 들고 있다가 저장할 수 있을 때 저장한다
             var note = store.New(DateTime.Now, vault.Mode == LockMode.All ? session.Ring.Current : null);
@@ -145,17 +148,20 @@ namespace JjokPin
 
         void ShowAll()
         {
+            if (Gate()) return;
             if (forms.Count == 0) { NewNote(); return; }
             foreach (var f in forms) f.BringUp();
         }
 
         void HideAll()
         {
+            if (Gate()) return;
             foreach (var f in forms.ToArray()) f.HideNote();
         }
 
         void OpenList()
         {
+            if (Gate()) return;
             if (list == null || list.IsDisposed) list = new ListForm(this, () => forms, () => session.Reveal, settings.HideFromCapture) { Icon = AppIcon };
             list.Show();
             list.Activate();

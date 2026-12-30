@@ -392,7 +392,7 @@ namespace JjokPin.Core
         public Settings LoadSettings()
         {
             var settings = ReadJson<Settings>(SettingsPath, true)
-                ?? new Settings { HideFromCapture = File.Exists(SettingsPath) }; // 읽지 못했으면 켜 두었는지 알 수 없으니 가리는 쪽으로
+                ?? new Settings { HideFromCapture = File.Exists(SettingsPath), AppLocked = File.Exists(SettingsPath) }; // 읽지 못했으면 켜 두었는지 알 수 없으니 가리는 쪽으로
             settings.Normalize();
             return settings;
         }

@@ -122,7 +122,7 @@ namespace JjokPin.Core
         // 1.1.0 에는 없던 항목. 비어 있으면 단축키가 없다. 파일에는 정한 것만 적는다
         [DataMember(EmitDefaultValue = false)] public string HotkeyShowAll, HotkeyHideAll, HotkeyList, HotkeyLock;
 
-        public static readonly string[] HotkeyNames = { "새 메모", "모두 보이기", "모두 숨기기", "노트 목록", "지금 잠그기" };
+        public static readonly string[] HotkeyNames = { "새 메모", "모두 보이기", "모두 숨기기", "노트 목록", "쪽핀 잠그기" };
 
         /// <summary>HotkeyNames 와 같은 순서. 없으면 빈 글.</summary>
         public string[] Hotkeys
@@ -149,6 +149,13 @@ namespace JjokPin.Core
         [DataMember] public int AutoLockMinutes = DefaultAutoLock;
         /// <summary>잠금을 푼 메모를 화면 캡처와 화면 공유에서 가린다(윈도우 10 2004 이상).</summary>
         [DataMember] public bool HideFromCapture;
+
+        /// <summary>쪽핀을 잠근 채다. 끄거나 강제로 끝나도 다음에 잠긴 채 시작한다.</summary>
+        [DataMember(EmitDefaultValue = false)] public bool AppLocked;
+        /// <summary>자동으로 잠글 때 쪽핀도 함께 잠근다.</summary>
+        [DataMember(EmitDefaultValue = false)] public bool AutoLockApp;
+        /// <summary>쪽핀 잠금은 화면만 가린다고 이미 알렸다.</summary>
+        [DataMember(EmitDefaultValue = false)] public bool AppLockTold;
 
         [OnDeserializing]
         void Defaults(StreamingContext c)

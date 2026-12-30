@@ -141,6 +141,30 @@ namespace JjokPin
             return GetLastInputInfo(ref info) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.Time)) : TimeSpan.Zero;
         }
 
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int how);
+        [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr hWnd, int id);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder name, int max);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+        delegate bool Each(IntPtr hWnd, IntPtr data);
+        [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint thread, Each each, IntPtr data);
+
+        /// <summary>대화창은 닫으라고 해도 하던 일이 끝나야 사라지므로 먼저 감춘다.</summary>
+        public static void HideAtOnce(Form form) { if (form.IsHandleCreated) ShowWindow(form.Handle, 0); }
+
+        /// <summary>떠 있는 알림 상자를 감추고, 아니요나 취소를 누른 것으로 닫는다.</summary>
+        public static void CloseMessages() => EnumThreadWindows(GetCurrentThreadId(), (h, data) =>
+        {
+            var name = new System.Text.StringBuilder(16);
+            GetClassName(h, name, name.Capacity);
+            if (name.ToString() != "#32770") return true;
+            ShowWindow(h, 0);
+            const int no = 7, cancel = 2, ok = 1;
+            var press = new[] { no, cancel, ok }.FirstOrDefault(id => GetDlgItem(h, id) != IntPtr.Zero);
+            PostMessage(h, 0x111, (IntPtr)press, IntPtr.Zero); // WM_COMMAND
+            return true;
+        }, IntPtr.Zero);
+
         /// <summary>창을 가리지 못했을 때 한 번만 부른다.</summary>
         public static Action HideFailed;
         static bool told;
@@ -317,14 +341,17 @@ namespace JjokPin
     {
         readonly RoundRadio[] modes;
         readonly RoundRadio[] minutes;
-        readonly RoundCheck hide;
+        readonly RoundCheck hide, app;
         readonly Font heading = new Font("Malgun Gothic", 16.5f, FontStyle.Bold), strong = new Font("Malgun Gothic", 10.5f, FontStyle.Bold);
+
+        const string AppDetail = "쪽핀 창을 모두 감춥니다. 화면만 가리므로 파일까지 지키려면 전체 잠그기를 쓰세요.";
 
         public LockMode Mode => (LockMode)Array.FindIndex(modes, m => m.Checked);
         public int Minutes => Settings.AutoLockChoices[Array.FindIndex(minutes, m => m.Checked)];
         public bool HideFromCapture => hide.Checked;
+        public bool LockApp => app.Checked;
 
-        public LockForm(LockMode mode, int autoLock, bool hideFromCapture, Action<Form> changePassword) : base("쪽핀 메모 잠금", 535, 440)
+        public LockForm(LockMode mode, int autoLock, bool hideFromCapture, bool lockApp, Action<Form> changePassword) : base("쪽핀 메모 잠금", 535, 492)
         {
             TopMost = true;
             RoundRadio Choice(string text, string detail, int x, int y, int width, int height, bool on) =>
@@ -340,7 +367,11 @@ namespace JjokPin
             group.Controls.AddRange(minutes);
             hide = new RoundCheck { Text = "푼 메모를 화면 캡처와 화면 공유에서 가리기", Checked = hideFromCapture, Location = new Point(Px(33), Px(294)), Size = new Size(Px(420), Px(18)), TextAt = Px(26), BackColor = BackColor };
             Controls.AddRange(modes);
-            Controls.AddRange(new Control[] { group, hide });
+            app = new RoundCheck { Text = "자동으로 잠글 때 쪽핀도 함께 잠그기", Checked = lockApp, Location = new Point(Px(33), Px(324)), Size = new Size(Px(420), Px(18)), TextAt = Px(26), BackColor = BackColor };
+            app.AccessibleDescription = AppDetail;
+            foreach (var m in modes) m.CheckedChanged += (s, e) => app.Enabled = !modes[0].Checked; // 암호가 없으면 잠글 수 없다
+            app.Enabled = mode != LockMode.Off;
+            Controls.AddRange(new Control[] { group, hide, app });
             var ok = MakeButton("확인", DialogResult.OK, ClientSize.Width - Px(119), ClientSize.Height - Px(62), 82, Theme.P.Accent, Theme.P.AccentText);
             var cancel = MakeButton("취소", DialogResult.Cancel, ClientSize.Width - Px(209), ClientSize.Height - Px(62), 82, Theme.P.Button, Theme.P.Text);
             if (mode != LockMode.Off)
@@ -357,7 +388,8 @@ namespace JjokPin
             using (var pen = new Pen(Theme.Rgb(Theme.P.Line))) e.Graphics.DrawLine(pen, Px(32), Px(218), ClientSize.Width - Px(32), Px(218));
             DrawAt(e.Graphics, "자동 잠금", strong, 32, 249, Ink);
             DrawAt(e.Graphics, "이만큼 쓰지 않거나 윈도우를 잠글 때, 절전에 들어갈 때 다시 잠급니다.", Font, 32, 276, Muted);
-            DrawAt(e.Graphics, "암호를 잊으면 잠긴 메모를 되찾을 방법이 없습니다.", Font, 32, 340, Muted);
+            DrawAt(e.Graphics, AppDetail, Font, 59, 358, Muted);
+            DrawAt(e.Graphics, "암호를 잊으면 잠긴 메모를 되찾을 방법이 없습니다.", Font, 32, 392, Muted);
         }
 
         protected override void Dispose(bool disposing)

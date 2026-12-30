@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using System.Linq;
 using System.Windows.Forms;
 using JjokPin.Core;
 
@@ -260,11 +261,12 @@ namespace JjokPin
             }
             // 윈폼은 위아래 여백을 지키지 않아 첫 항목과 끝 항목의 바깥 여백으로 준다
             var height = 0;
+            var shown = menu.Items.Cast<ToolStripItem>().Where(i => i.Available).ToList();
             for (var i = 0; i < menu.Items.Count; i++)
             {
                 var item = menu.Items[i];
                 // 메뉴가 스스로 위에 3px 를 더 두므로 그만큼 아래로 옮긴다
-                item.Margin = new Padding(0, i == 0 ? S(layout.Pad - 3) : 0, 0, i == menu.Items.Count - 1 ? S(layout.Pad + 3) : 0);
+                item.Margin = new Padding(0, item == shown[0] ? S(layout.Pad - 3) : 0, 0, item == shown[shown.Count - 1] ? S(layout.Pad + 3) : 0);
                 item.AutoSize = false;
                 item.Size = new Size(width - 4,
                     item is ToolStripSeparator ? S(layout.Separator) : item is ToolStripLabel ? row * 6 / 5 : row);

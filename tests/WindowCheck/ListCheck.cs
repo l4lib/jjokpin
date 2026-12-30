@@ -9,7 +9,7 @@ using System.Windows.Forms;
 using JjokPin;
 using JjokPin.Core;
 
-/// <summary>노트 목록의 오른쪽 클릭 메뉴, 사람이 누른 ‘지금 잠그기’의 알림, 단축키 창. 글과 암호는 모두 지어낸 것이다.</summary>
+/// <summary>노트 목록의 오른쪽 클릭 메뉴, ‘이 메모 다시 잠그기’의 알림, 단축키 창. 글과 암호는 모두 지어낸 것이다.</summary>
 static partial class WindowCheck
 {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -156,8 +156,8 @@ static partial class WindowCheck
         Check("opened from the list: open, but the list still hides the title", asked == 1 && !note(5).Note.Sealed && reads(5).StartsWith("nick") && NoteList.Preview(note(5).Note, app.Reveal).Contains("풀어"), reads(5));
         stays("unlock", 5, 3);
         Click(at(5), true);
-        Check("menu of an open locked note", items() == "제목 바꾸기…,별명…,색,지금 잠그기,숨기기,삭제", items());
-        pick("지금 잠그기", null);
+        Check("menu of an open locked note", items() == "제목 바꾸기…,별명…,색,이 메모 다시 잠그기,숨기기,삭제", items());
+        pick("이 메모 다시 잠그기", null);
         Pump(300);
         Check("lock now from the list: locked, no notice needed", note(5).Note.Sealed && Told == null);
         stays("lock now", 5, 3);
@@ -238,35 +238,23 @@ static partial class WindowCheck
         list.Close();
     }
 
-    // 사람이 누른 ‘지금 잠그기’는 언제나 결과가 보인다. 여기서 n05 는 잠겨 있다
+    // 메뉴에서 다시 잠글 때: 잠기면 화면에서 보이고, 못 잠그면 까닭을 알린다. 여기서 n05 는 잠겨 있다
     static void Notices(TrayApp app, NoteStore store, Func<int, NoteForm> note)
     {
-        Action tray = () => { Field<ToolStripMenuItem>(app, "lockNow").PerformClick(); Pump(300); };
         Func<string> title = () => Told?.Text ?? "";
         Action<int> open = i => Asked(Enter, () => { note(i).BringUp(); Pump(100); Click(Middle(Field<Control>(note(i), "locked"))); });
-        tray();
-        Check("all locked already: says so", title().Contains("이미"), title());
-        tray();
-        Check("pressed twice: one notice", Application.OpenForms.OfType<NoticeForm>().Count() == 1);
+        Action again = () => { Menu(note(5), app.Vault.Mode == LockMode.All ? "모든 메모 다시 잠그기" : "이 메모 다시 잠그기"); Pump(300); };
         open(5);
-        tray();
-        Check("one open: locked, seen on screen, no notice", note(5).Note.Sealed && Told == null, title());
-        open(5);
-        app.Vault.Open(note(5).Note, null);
-        note(5).Hide(); // 창만 감춘다: 목록에서 푼 숨긴 메모와 같다
-        tray();
-        Check("only a hidden one was open: says it locked", note(5).Note.Sealed && title().Contains("잠갔습니다"), title());
-        Told.Close();
+        again();
+        Check("locked again, seen on screen, no notice", note(5).Note.Sealed && Told == null, title());
         open(5);
         store.BeforeDisk = s => { throw new IOException("disk is full"); };
         Field<NoteEditor>(note(5), "box").AppendText(" more");
         note(5).Save(); // 저장 실패 알림은 이미 한 번 떴다
-        tray();
+        again();
         Check("cannot save: stays open and says why", !note(5).Note.Sealed && title().Contains("못했") && Told.AccessibleDescription.Contains("disk is full"), title());
-        Told.Close();
-        Menu(note(5), "지금 잠그기");
-        Pump(300);
-        Check("cannot save, from the note menu: says why", !note(5).Note.Sealed && title().Contains("못했"), title());
+        again();
+        Check("pressed twice: one notice", Application.OpenForms.OfType<NoticeForm>().Count() == 1);
         Told.Close();
         // 저절로 잠글 때는 알리지 않는다
         app.LockNow();
@@ -278,20 +266,13 @@ static partial class WindowCheck
         Check("saved again: locked, no notice", note(5).Note.Sealed && Told == null);
         open(5);
         Check("nothing was lost", Field<NoteEditor>(note(5), "box").Text.EndsWith(" more"));
-        Confirm(true, () => Menu(note(5), "잠금 없애기"));
-        tray();
-        Check("nothing to lock: says why and how", !note(5).Note.Encrypted && title().Contains("없습니다") && Told.AccessibleDescription.Contains("이 메모 잠그기"), title());
-        Told.Close();
         // 전체 잠금
         Asked(Enter, () => note(5).BeginInvoke((Action)(() => Call(app, "SetMode", note(5), LockMode.All))));
-        tray();
-        Check("all: locked, no notice", Forms(app).All(f => f.Note.Sealed) && Told == null, title());
-        tray();
-        Check("all, again: already locked", title().Contains("이미"), title());
-        Told.Close();
+        again();
+        Check("all: every note locked, no notice", Forms(app).All(f => f.Note.Sealed) && Told == null, title());
         Call(app, "OnSessionSwitch", null, new Microsoft.Win32.SessionSwitchEventArgs(Microsoft.Win32.SessionSwitchReason.SessionLock));
         Pump(200);
-        Check("windows lock: no notice", Told == null);
+        Check("windows lock: no notice, the app itself is not locked", Told == null && !app.AppLocked);
     }
 
     static void Hotkeys(TrayApp app)
@@ -327,7 +308,7 @@ static partial class WindowCheck
             Click(Middle(box[3]));
             Keys2(Keys.ControlKey, Keys.Menu, Keys.K);
             Key(Keys.Enter);
-            Check("same key twice: told, stays open", form.Visible && error.Text.Contains("노트 목록") && error.Text.Contains("지금 잠그기"), error.Text);
+            Check("same key twice: told, stays open", form.Visible && error.Text.Contains("노트 목록") && error.Text.Contains("쪽핀 잠그기"), error.Text);
             RegisterHotKey(IntPtr.Zero, 77, HotkeyCombo.Ctrl | HotkeyCombo.Alt, 'L'); // 다른 프로그램이 쓰는 것처럼
             Click(Middle(box[3]));
             Keys2(Keys.ControlKey, Keys.Menu, Keys.L);
@@ -347,8 +328,9 @@ static partial class WindowCheck
         Check("both are live", live().SequenceEqual(new[] { false, false, false, true, true }));
         Keys2(Keys.ControlKey, Keys.Menu, Keys.K);
         Pump(300);
-        Check("lock hotkey: notice", Told != null);
-        Told?.Close();
+        Check("lock hotkey: the app is locked", app.AppLocked && !Forms(app).Any(f => IsWindowVisible(f.Handle)));
+        Asked(Enter, () => Call(app, "UnlockApp"));
+        Check("and opened again", !app.AppLocked);
         Keys2(Keys.ControlKey, Keys.Menu, Keys.L);
         Pump(300);
         Check("list hotkey: the list opens", Field<ListForm>(app, "list")?.Visible == true);

@@ -118,7 +118,7 @@ static partial class WindowCheck
             var box = Field<NoteEditor>(form, "box");
             var settings = Field<Settings>(app, "settings");
             Action<NoteForm> open = f => { Asked(Enter, () => Click(Middle(Field<Control>(f, "locked")))); };
-            Action lockIt = () => Menu(form, "지금 잠그기");
+            Action lockIt = () => Menu(form, app.Vault.Mode == LockMode.All ? "모든 메모 다시 잠그기" : "이 메모 다시 잠그기");
 
             // 고른 메모만
             Click(Middle(box));

@@ -27,7 +27,7 @@ namespace JjokPin
 
         void RefreshTrayMenu()
         {
-            lockNow.Available = vault.HasPassword;
+            foreach (ToolStripItem item in tray.ContextMenuStrip.Items) item.Available = item == quit || item == unlockApp == AppLocked;
             Menus.Refit(tray.ContextMenuStrip);
         }
 
@@ -42,7 +42,8 @@ namespace JjokPin
             if (vault.KeyFileLost)
                 Balloon(vault.LostNotice);
             // 메시지 처리가 시작된 뒤에 묻는다
-            if (vault.Mode == LockMode.All) ui.BeginInvoke((Action)(() => { if (session.UnlockAll() && forms.Count == 0) NewNote(); }));
+            if (AppLocked) ui.BeginInvoke((Action)UnlockApp);
+            else if (vault.Mode == LockMode.All) ui.BeginInvoke((Action)(() => { if (session.UnlockAll() && forms.Count == 0) NewNote(); }));
         }
 
         void StopLock()
@@ -56,12 +57,12 @@ namespace JjokPin
         void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
         {
             if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.ConsoleDisconnect || e.Reason == SessionSwitchReason.RemoteDisconnect)
-                if (!ui.IsDisposed) ui.Invoke((Action)LockNow);
+                if (!ui.IsDisposed) ui.Invoke((Action)LockAway);
         }
 
         void OnPowerMode(object sender, PowerModeChangedEventArgs e)
         {
-            if (e.Mode == PowerModes.Suspend && !ui.IsDisposed) ui.Invoke((Action)LockNow);
+            if (e.Mode == PowerModes.Suspend && !ui.IsDisposed) ui.Invoke((Action)LockAway);
         }
 
         /// <summary>푼 메모를 모두 다시 잠근다.</summary>
@@ -79,30 +80,18 @@ namespace JjokPin
         // 글이 보이는 잠금 메모와, 전체 잠금을 푼 동안의 모든 메모
         bool Unlocked(NoteForm f) => f.Note.Encrypted && !f.Note.Sealed || vault.Mode == LockMode.All && !session.Shut(f.Note);
 
-        /// <summary>사람이 ‘지금 잠그기’를 눌렀을 때. 화면에서 달라지는 것이 없으면 까닭을 알린다. 자동 잠금, 윈도우 잠금, 절전에서는 LockNow 를 바로 부른다.</summary>
-        /// <param name="only">고른 메모 방식에서 이 메모만 잠근다.</param>
-        public void LockByHand(NoteForm only = null)
+        /// <summary>메뉴에서 ‘이 메모 다시 잠그기’를 눌렀을 때. 전체 잠금에서는 모두 잠근다. 저장하지 못해 못 잠그면 까닭을 알린다.</summary>
+        public void Relock(NoteForm form)
         {
-            if (vault.Mode == LockMode.All) only = null;
-            var open = forms.Where(f => (only == null || f == only) && Unlocked(f)).ToList();
-            var wasOpen = session.Ring != null;
+            var all = vault.Mode == LockMode.All;
             var told = saveErrorShown;
             saveErrorShown = true; // 저장하지 못한 까닭은 아래에서 함께 알린다
-            if (only == null) LockNow();
-            else { only.SealNote(); RefreshList(); }
-            var left = open.Count(f => !f.IsDisposed && Unlocked(f));
-            if (left == 0) saveErrorShown = saveErrorShown && told;
-
-            if (left > 0)
-                Notice("잠그지 못했습니다", "저장하지 못한 메모 " + left + "개는 글을 잃지 않게 열어 두었습니다. 저장할 수 있게 되면 다시 잠가 주세요.\n\n까닭: " + saveError);
-            else if (only != null || open.Any(f => f.Visible)) CloseNotice(); // 자물쇠나 목록의 줄이 달라져 보인다
-            else if (open.Count > 0 || wasOpen) Notice("잠갔습니다", open.Count == 0 ? "모든 메모를 잠갔습니다." : "풀려 있던 메모 " + open.Count + "개를 잠갔습니다. 숨겨 둔 메모라 화면에는 보이지 않습니다.");
-            else if (vault.Mode == LockMode.All || forms.Any(f => f.Note.Sealed))
-                Notice("이미 잠겨 있습니다", "풀려 있는 메모가 없습니다." + (vault.Mode == LockMode.All ? "" : "\n\n다른 메모도 잠그려면 " + HowToLock));
-            else Notice("잠글 메모가 없습니다", "‘지금 잠그기’는 암호로 잠갔다가 풀어 둔 메모를 다시 잠급니다. 아직 잠근 메모가 없습니다.\n\n메모를 잠그려면 " + HowToLock);
+            if (all) LockNow();
+            else { form.SealNote(); RefreshList(); }
+            var left = forms.Count(f => (all || f == form) && Unlocked(f));
+            if (left == 0) { saveErrorShown = told; CloseNotice(); }
+            else Notice("잠그지 못했습니다", "저장하지 못한 메모 " + left + "개는 글을 잃지 않게 열어 두었습니다. 저장할 수 있게 되면 다시 잠가 주세요.\n\n까닭: " + saveError);
         }
-
-        const string HowToLock = "그 메모의 … 메뉴나 노트 목록의 오른쪽 클릭 메뉴에서 ‘이 메모 잠그기…’를 누르세요.";
 
         NoticeForm notice;
 
@@ -111,6 +100,7 @@ namespace JjokPin
         /// <summary>누른 일의 결과를 알린다. 여러 번 눌러도 창은 하나다.</summary>
         void Notice(string title, string text)
         {
+            if (AppLocked) return;
             CloseNotice();
             notice = new NoticeForm(title, text) { Icon = AppIcon };
             notice.Show();
@@ -120,6 +110,7 @@ namespace JjokPin
         void LockIdle()
         {
             var limit = TimeSpan.FromMinutes(settings.AutoLockMinutes);
+            if (settings.AutoLockApp && Desktop.Idle() >= limit) LockApp();
             if (vault.Mode == LockMode.All)
             {
                 if ((session.Ring != null || forms.Any(f => !session.Shut(f.Note))) && Desktop.Idle() >= limit) LockNow();
@@ -134,11 +125,12 @@ namespace JjokPin
 
         // ── 암호 묻기 ──
 
-        static bool Prompting(out PromptForm open)
+        /// <summary>묻는 창을 새로 띄울 수 없다: 이미 떠 있거나 쪽핀이 잠겼다.</summary>
+        bool Prompting(out PromptForm open)
         {
             open = Application.OpenForms.OfType<PromptForm>().FirstOrDefault();
             open?.Activate();
-            return open != null;
+            return open != null || AppLocked;
         }
 
         bool Prompt(string title, string message, string[] fields, string check, string ok, Func<string[], string> submit)
@@ -157,12 +149,12 @@ namespace JjokPin
 
         static string CheckNew(string first, string second) => Vault.Refuse(first) ?? (first == second ? null : "두 암호가 서로 다릅니다.");
 
-        public Keyring CreatePassword()
+        public Keyring CreatePassword() => CreatePassword("잠긴 메모를 모두 이 암호 하나로 엽니다.\n이미 적어 둔 비밀번호는 예전 파일이 어딘가 남아 있을 수 있으니,\n잠근 뒤에 새 비밀번호로 바꾸는 것이 안전합니다.", Forget);
+
+        Keyring CreatePassword(string message, string agree)
         {
             Keyring keys = null;
-            var ok = Prompt("마스터 암호 정하기",
-                "잠긴 메모를 모두 이 암호 하나로 엽니다.\n이미 적어 둔 비밀번호는 예전 파일이 어딘가 남아 있을 수 있으니,\n잠근 뒤에 새 비밀번호로 바꾸는 것이 안전합니다.",
-                new[] { "새 암호", "새 암호 다시" }, Forget, "정하기", v =>
+            var ok = Prompt("마스터 암호 정하기", message, new[] { "새 암호", "새 암호 다시" }, agree, "정하기", v =>
                 {
                     var reason = CheckNew(v[0], v[1]);
                     if (reason == null) keys = vault.Create(v[0], LockMode.Selected);
@@ -291,7 +283,7 @@ namespace JjokPin
 
         string OpenLock(Form owner)
         {
-            using (var dialog = new LockForm(vault.Mode, settings.AutoLockMinutes, settings.HideFromCapture, ChangePassword) { Icon = AppIcon, ShowInTaskbar = false })
+            using (var dialog = new LockForm(vault.Mode, settings.AutoLockMinutes, settings.HideFromCapture, settings.AutoLockApp, ChangePassword) { Icon = AppIcon, ShowInTaskbar = false })
             {
                 if (dialog.ShowDialog(owner) != DialogResult.OK) return LockState;
                 settings.AutoLockMinutes = dialog.Minutes;
@@ -303,6 +295,8 @@ namespace JjokPin
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(owner, "끝내지 못했습니다. 메모는 그대로 있습니다. 저장 폴더를 확인하고 다시 해 주세요.\n\n" + e.Message); }
                 // 암호만 확인하고 그만뒀으면 그러느라 연 메모를 다시 잠근다
                 if (vault.Mode == LockMode.All && session.Ring == null) LockNow();
+                settings.AutoLockApp = dialog.LockApp && vault.HasPassword; // 암호가 없으면 잠글 수 없다
+                SaveSettings();
                 RefreshTrayMenu();
                 foreach (var f in forms) f.ShowContent();
                 list?.Close(); // 방식에 따라 목록에 보이는 것이 달라지므로 새로 연다
@@ -325,6 +319,7 @@ namespace JjokPin
 
         Func<int, bool> ILockView.ChooseKeep(List<string> titles)
         {
+            if (AppLocked) return null;
             using (var dialog = new KeepForm(titles, settings.HideFromCapture) { Icon = AppIcon })
             {
                 if (dialog.ShowDialog() != DialogResult.OK) return null;
@@ -350,9 +345,13 @@ namespace JjokPin
         // 설정 창에서 시작한 일이면 알림이 그 뒤에 숨지 않게 한다
         static Form Settling => Application.OpenForms.OfType<SettingsForm>().FirstOrDefault();
 
-        static void Tell(Form owner, string text) => MessageBox.Show(owner ?? Settling, text, "쪽핀", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        void Tell(Form owner, string text)
+        {
+            if (AppLocked) held.Add(text); // 풀었을 때 알린다
+            else MessageBox.Show(owner ?? Settling, text, "쪽핀", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
 
-        static bool Sure(Form owner, string text) =>
+        bool Sure(Form owner, string text) => !AppLocked &&
             MessageBox.Show(owner ?? Settling, text, "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
 }

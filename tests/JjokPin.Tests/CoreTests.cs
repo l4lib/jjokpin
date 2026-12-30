@@ -690,6 +690,17 @@ public sealed class NoteStoreTests : IDisposable
         System.IO.File.WriteAllText(path, "{\"Hotkey\":null,\"HotkeyLock\":null}");
         Assert.Equal(new[] { "", "", "", "", "" }, Store().LoadSettings().Hotkeys);
     }
+
+    [Fact]
+    public void Settings_appLockSurvivesRestart_andBrokenFileStartsLocked()
+    {
+        Assert.False(Store().LoadSettings().AppLocked); // 처음 켤 때
+        Store().SaveSettings(new Settings { AppLocked = true, AutoLockApp = true });
+        var again = Store().LoadSettings();
+        Assert.True(again.AppLocked && again.AutoLockApp);
+        System.IO.File.WriteAllText(System.IO.Path.Combine(root, "settings.json"), "{\"AppLoc");
+        Assert.True(Store().LoadSettings().AppLocked);
+    }
 }
 
 public class LogicTests

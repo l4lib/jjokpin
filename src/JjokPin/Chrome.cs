@@ -131,7 +131,7 @@ namespace JjokPin
             if (Checked)
                 using (var tick = new Pen(high ? SystemColors.WindowText : Theme.Rgb(0x5187AE), side / 7))
                     g.DrawLines(tick, new[] { new PointF(side * .24f, side * .52f), new PointF(side * .48f, side * .76f), new PointF(side * .94f, side * .2f) });
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(TextAt > 0 ? TextAt : (int)(side * 1.75f), 0, Width - (TextAt > 0 ? TextAt : (int)(side * 1.75f)), Height), ForeColor,
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(TextAt > 0 ? TextAt : (int)(side * 1.75f), 0, Width - (TextAt > 0 ? TextAt : (int)(side * 1.75f)), Height), Enabled || high ? ForeColor : Theme.Rgb(Theme.P.Muted),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
         }
     }
