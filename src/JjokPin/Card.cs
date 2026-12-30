@@ -13,6 +13,12 @@ namespace JjokPin
         internal static Color Muted => Theme.Rgb(Theme.P.Muted);
         internal static Color Edge => SystemInformation.HighContrast ? SystemColors.WindowText : Theme.Rgb(Theme.Dark ? Theme.P.Border : 0xC9D0D6);
 
+        static readonly Font Body = new Font("Malgun Gothic", 9f);
+
+        /// <summary>안내 글을 이 폭에 쓸 때의 높이. 글꼴과 제목 길이에 따라 줄이 늘어난다. 폭과 높이는 배율 100% 로 센다.</summary>
+        protected static int TextHeight(string text, int width) =>
+            (int)Math.Ceiling(TextRenderer.MeasureText(text, Body, new Size(Px(width), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height / Menus.Scale);
+
         protected CardForm(string title, int width, int height)
         {
             Text = title;
@@ -22,7 +28,7 @@ namespace JjokPin
             // 배율이 커서 화면보다 커지면 화면에 맞춘다
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
             ClientSize = new Size(Math.Min(Px(width), area.Width), Math.Min(Px(height), area.Height));
-            Font = new Font("Malgun Gothic", 9f);
+            Font = Body;
             BackColor = Theme.Rgb(Theme.P.Surface);
             ForeColor = Ink;
             DoubleBuffered = true;

@@ -227,7 +227,8 @@ namespace JjokPin
         readonly string title;
         readonly Font heading = new Font("Malgun Gothic", 15f, FontStyle.Bold), strong = new Font("Malgun Gothic", 9.75f, FontStyle.Bold), large = new Font("Malgun Gothic", 11.25f);
 
-        static int Tall(string message, int fields, bool check) => 74 + message.Split('\n').Length * 19 + 14 + fields * 74 + (check ? 34 : 0) + 56 + 62;
+        static int Lines(string message) => Math.Max(message.Split('\n').Length * 19, TextHeight(message, Wide - 56));
+        static int Tall(string message, int fields, bool check) => 74 + Lines(message) + 14 + fields * 74 + (check ? 34 : 0) + 56 + 62;
 
         /// <param name="submit">칸에 적힌 값을 받아 문제가 있으면 이유를, 없으면 null 을 준다.</param>
         public PromptForm(string title, string message, string[] fields, bool secret, string check, string okText, Func<string[], string> submit, int max = NoteMeta.MaxAlias)
@@ -236,8 +237,8 @@ namespace JjokPin
             this.title = title;
             TopMost = true; // 항상 위에 고정한 메모에 가리지 않게
             var y = 62;
-            Controls.Add(new Label { Text = message, ForeColor = Muted, Location = new Point(Px(30), Px(y)), Size = new Size(ClientSize.Width - Px(56), Px(message.Split('\n').Length * 19 + 4)) });
-            y += message.Split('\n').Length * 19 + 14;
+            Controls.Add(new Label { Text = message, ForeColor = Muted, UseMnemonic = false, Location = new Point(Px(30), Px(y)), Size = new Size(ClientSize.Width - Px(56), Px(Lines(message) + 4)) });
+            y += Lines(message) + 14;
             foreach (var name in fields)
             {
                 Controls.Add(new Label { Text = name, Font = strong, ForeColor = Muted, AutoSize = true, Location = new Point(Px(30), Px(y)) });
@@ -318,11 +319,7 @@ namespace JjokPin
         readonly string title;
         readonly Font heading = new Font("Malgun Gothic", 15f, FontStyle.Bold);
 
-        static int Lines(string message)
-        {
-            using (var font = new Font("Malgun Gothic", 9f))
-                return (int)Math.Ceiling(TextRenderer.MeasureText(message, font, new Size(Menus.S(Wide - 62), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height / Menus.Scale);
-        }
+        static int Lines(string message) => TextHeight(message, Wide - 62);
 
         public NoticeForm(string title, string message) : base("쪽핀 " + title, Wide, 74 + Lines(message) + 28 + 58)
         {

@@ -88,6 +88,42 @@ static partial class WindowCheck
         return bad;
     }
 
+    // 암호와 이름을 묻는 창의 안내 글이 다 보이고 그 아래 칸, 단추와 겹치지 않는다. 고치기 전 코드에는 CardForm.Body 가 없어 보통 글자로만 본다
+    static void Prompts()
+    {
+        var body = typeof(CardForm).GetField("Body", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        var normal = (Font)body?.GetValue(null);
+        var asks = new Dictionary<string, Func<PromptForm>>
+        {
+            { "first lock", () => new PromptForm("마스터 암호 정하기", "쪽핀을 다시 열 때 쓸 암호입니다. 메모를 잠글 때도 이 암호를 씁니다.\n쪽핀 잠금은 화면을 가리는 기능입니다.\n암호화하지 않은 메모 파일은 폴더에서 그대로 열립니다.\n파일까지 지키려면 잠금 설정에서 ‘전체 잠그기’를 쓰세요.", new[] { "새 암호", "새 암호 다시" }, true, "알고 있어요.", "정하기", v => null) },
+            { "long alias", () => new PromptForm("메모 잠금 풀기", "‘" + string.Concat(Enumerable.Repeat("가나 다라 & 마바 ", 3)).Substring(0, NoteMeta.MaxAlias) + "’ 메모를 엽니다.", new[] { "마스터 암호" }, true, null, "풀기", v => null) },
+            { "one line", () => new PromptForm("쪽핀 풀기", "쪽핀이 잠겨 있습니다.", new[] { "마스터 암호" }, true, null, "풀기", v => null) },
+        };
+        foreach (var points in body == null ? new[] { 9f } : new[] { 9f, 9.75f, 10.5f })
+            using (var wide = new Font("Malgun Gothic", points))
+            {
+                body?.SetValue(null, wide);
+                try
+                {
+                    foreach (var ask in asks)
+                        using (var form = ask.Value())
+                        {
+                            form.Show();
+                            Pump(50);
+                            var all = form.Controls.Cast<Control>().OrderBy(c => c.Top).ToList();
+                            var label = (Label)all[0];
+                            var needs = TextRenderer.MeasureText(label.Text, label.Font, new Size(label.Width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                            var error = Field<Label>(form, "error");
+                            var button = all.OfType<RoundButton>().Min(b => b.Top);
+                            Check("letters of " + points + " pt, question all there: " + ask.Key, label.Height >= needs && all[1].Top >= label.Top + needs && error.Bottom <= button,
+                                "has " + label.Height + ", needs " + needs + ", next at " + (all[1].Top - label.Top) + ", error to " + error.Bottom + ", buttons at " + button);
+                            if (ask.Key == "long alias" && points == 9f) Check("the & in an alias is shown", !label.UseMnemonic);
+                        }
+                }
+                finally { body?.SetValue(null, normal); }
+            }
+    }
+
     static void Settles()
     {
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-settings-" + Guid.NewGuid().ToString("N"));
@@ -219,6 +255,8 @@ static partial class WindowCheck
                     }
                     finally { body.SetValue(null, normal); }
                 }
+
+            Prompts();
 
             // 잠금 방식을 바꾸다 그만두면 창이 남는다
             dialog(SettingsTab.Lock, f =>
