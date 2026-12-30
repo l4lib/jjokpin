@@ -27,6 +27,8 @@ static partial class WindowCheck
 
     static void Click(Point at, bool right = false)
     {
+        GetWindowThreadProcessId(WindowFromPoint(at), out var process);
+        if (process != System.Diagnostics.Process.GetCurrentProcess().Id) { Check("the place to click is ours", false, at.ToString()); return; }
         Cursor.Position = at;
         Pump(120);
         mouse_event(right ? 8 : 2, 0, 0, 0, IntPtr.Zero);
@@ -94,6 +96,7 @@ static partial class WindowCheck
     {
         Click(Middle(Field<Control>(form, "more")));
         ToolStrip menu = Field<ContextMenuStrip>(form, "menu");
+        if (!menu.Visible) { Check("the note menu opened", false, form.Text); return; }
         foreach (var text in new[] { name, sub }.Where(t => t != null))
         {
             var item = menu.Items.Cast<ToolStripItem>().Single(i => i.Available && i.Text.StartsWith(text));

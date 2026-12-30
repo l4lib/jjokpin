@@ -172,10 +172,10 @@ static partial class WindowCheck
 
                 Console.WriteLine("NOTE opened again [front: " + Front() + "]" + Order());
 
-                // 메모별로 잠근 것
+                // 메모별로 잠근 것. 다른 프로그램이 메모를 덮고 있을 수 있으므로 앞으로 꺼내고 누른다
                 foreach (var f in new[] { forms[1], forms[2] })
-                    Check("a note locked by its menu", Asked(Enter, () => Menu(f, "이 메모 잠그기")) == 1 && f.Note.Sealed);
-                Asked(Enter, () => { forms[1].BringUp(); forms[1].BringToFront(); Pump(100); Click(Middle(Field<Control>(forms[1], "locked"))); });
+                    Check("a note locked by its menu", Asked(Enter, () => { f.BringUp(); f.BringToFront(); Pump(100); Menu(f, "이 메모 잠그기"); }) == 1 && f.Note.Sealed);
+                Asked(Enter, () => { forms[1].BringUp(); forms[1].BringToFront(); Pump(100); var cover = Field<Control>(forms[1], "locked"); if (cover.Visible) Click(Middle(cover)); });
                 Check("one of two is open", !forms[1].Note.Sealed && forms[2].Note.Sealed);
                 lockApp();
                 open();

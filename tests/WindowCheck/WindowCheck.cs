@@ -23,7 +23,7 @@ static partial class WindowCheck
     static void Desk() => Application.Run(new Form { Text = "desk", StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(52, 53), Size = new System.Drawing.Size(972, 627), BackColor = System.Drawing.Color.Black });
 
     // 60초 동안 아무 결과가 없으면 멈춘 자리를 적고 끝낸다
-    static void Watch(Thread main)
+    static void Watch(Thread main, string part)
     {
         new Thread(() =>
         {
@@ -32,8 +32,8 @@ static partial class WindowCheck
             // 멈춘 스레드의 창에 이름을 물으면 같이 멈출 수 있으므로 하나씩 5초만 기다린다
             foreach (var step in new Action[]
             {
-                () => Screenshot("stopped"),
-                () => Console.WriteLine("  windows:" + Order()),
+                () => Screenshot(part + "-stopped-here"),
+                () => Console.WriteLine("  windows:" + Order(false)),
                 () => Console.WriteLine("  front: " + Front()),
 #pragma warning disable 618
                 () => { main.Suspend(); Console.WriteLine(new StackTrace(main, false)); },
@@ -53,20 +53,20 @@ static partial class WindowCheck
     static bool ReallyOnTop(IntPtr h) => (GetWindowLong(h, -20) & 8) != 0; // WS_EX_TOPMOST
 
     // 앞에서부터 보이는 창과 우리 폼(숨긴 것도). * 은 윈도우가 아는 항상 위, <는 주인 창. 다른 프로그램의 창은 종류만
-    static string Order()
+    static string Order(bool names = true)
     {
         var text = new System.Text.StringBuilder();
         EnumWindows((h, d) =>
         {
             GetWindowThreadProcessId(h, out var process);
             var ours = process == Process.GetCurrentProcess().Id;
-            var form = ours ? Control.FromHandle(h) as Form : null;
+            var form = ours ? Control.FromHandle(h) as Form : null; // names 가 거짓이면 창에 이름을 묻지 않는다(멈춘 스레드는 답하지 않는다)
             if (form == null && !IsWindowVisible(h)) return true;
             var kind = new System.Text.StringBuilder(100);
             GetClassName(h, kind, 100);
             var owner = GetWindow(h, 4);
-            text.Append("\n       ").Append(ReallyOnTop(h) ? "* " : "  ").Append(form != null ? "'" + form.Text + "' " + form.GetType().Name : ours ? "ours " + kind : "another program " + kind)
-                .Append(IsWindowVisible(h) ? "" : " hidden").Append(owner == IntPtr.Zero ? "" : " < " + ((Control.FromHandle(owner) as Form)?.Text ?? "a window without a form"));
+            text.Append("\n       ").Append(ReallyOnTop(h) ? "* " : "  ").Append(form != null ? (names ? "'" + form.Text + "' " : "") + form.GetType().Name : ours ? "ours " + kind : "another program " + kind)
+                .Append(h == GetForegroundWindow() ? " (front)" : "").Append(IsWindowVisible(h) ? "" : " hidden").Append(owner == IntPtr.Zero ? "" : " < " + (Control.FromHandle(owner) is Form of ? names ? of.Text : of.GetType().Name : "a window without a form"));
             return true;
         }, IntPtr.Zero);
         return text.ToString();
@@ -274,9 +274,9 @@ static partial class WindowCheck
         if (part == "shots") { Shots(args[1]); Console.WriteLine("failed " + failed); return failed; } // 그림만: shots <폴더>
         if (part == "typist") { Typist(args[1]); return 0; }
         if (part == "desk") { Desk(); return 0; }
-        Watch(Thread.CurrentThread);
+        Watch(Thread.CurrentThread, part);
         // 시험이 던진 오류도 윈도우의 오류 창으로 가면 멈춘 것처럼 보인다
-        AppDomain.CurrentDomain.UnhandledException += (s, e) => { Console.WriteLine("FAIL exception " + e.ExceptionObject + Order()); Screenshot("exception"); Environment.Exit(failed + 1); };
+        AppDomain.CurrentDomain.UnhandledException += (s, e) => { Console.WriteLine("FAIL exception " + e.ExceptionObject + Order()); Screenshot(part + "-exception"); Environment.Exit(failed + 1); };
         if (part == "owner") Owners();
         if (part == null || part == "lock") Locks();
         if (part == null || part == "shut") Shuts();
