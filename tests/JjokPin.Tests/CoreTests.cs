@@ -668,6 +668,28 @@ public sealed class NoteStoreTests : IDisposable
         Store().SaveSettings(new Settings { Hotkey = "Ctrl+Shift+F2" });
         Assert.Equal("Ctrl+Shift+F2", Store().LoadSettings().Hotkey);
     }
+
+    [Fact]
+    public void Hotkeys_old_file_new_file_and_cleared()
+    {
+        Store().EnsureWritable();
+        var path = System.IO.Path.Combine(root, "settings.json");
+        System.IO.File.WriteAllText(path, "{\"Hotkey\":\"Ctrl+F12\",\"Theme\":\"dark\"}"); // 1.1.0 이 쓴 파일
+        var old = Store().LoadSettings();
+        Assert.Equal(new[] { "Ctrl+F12", "", "", "", "" }, old.Hotkeys);
+        Store().SaveSettings(old);
+        Assert.DoesNotContain("HotkeyShowAll", System.IO.File.ReadAllText(path)); // 정하지 않은 것은 적지 않는다
+        old.Hotkeys = new[] { "", "Ctrl+Alt+A", "", "Ctrl+Alt+L", "Ctrl+Alt+K" };
+        Store().SaveSettings(old);
+        var text = System.IO.File.ReadAllText(path);
+        Assert.Contains("\"Hotkey\":\"\"", text); // 1.1.0 은 이 항목을 읽는다. 없으면 지운 단축키가 기본값으로 되살아난다
+        var again = Store().LoadSettings();
+        Assert.Equal(new[] { "", "Ctrl+Alt+A", "", "Ctrl+Alt+L", "Ctrl+Alt+K" }, again.Hotkeys);
+        Assert.Equal("dark", again.Theme);
+        Assert.Equal(new[] { "Ctrl+Alt+N", "", "", "", "" }, new Settings().Hotkeys);
+        System.IO.File.WriteAllText(path, "{\"Hotkey\":null,\"HotkeyLock\":null}");
+        Assert.Equal(new[] { "", "", "", "", "" }, Store().LoadSettings().Hotkeys);
+    }
 }
 
 public class LogicTests
@@ -702,6 +724,26 @@ public class LogicTests
         var r = Geometry.Fit(new Box(x, y, 260, 240), new[] { Screens[0] });
         Assert.InRange(r.X, 0, 1920 - 260);
         Assert.InRange(r.Y, 0, 1040 - 240);
+    }
+
+    // 새로 정할 때만 막는다. 1.1.0 에서 이미 저장해 둔 조합은 계속 쓸 수 있어야 한다
+    [Theory]
+    [InlineData(HotkeyCombo.Ctrl | HotkeyCombo.Alt, 'N', true)]
+    [InlineData(HotkeyCombo.Ctrl, 0x70, true)]
+    [InlineData(HotkeyCombo.Alt | HotkeyCombo.Shift, '3', true)]
+    [InlineData(HotkeyCombo.Ctrl, 'N', false)]
+    [InlineData(HotkeyCombo.Shift, 0x70, false)]
+    [InlineData(HotkeyCombo.Alt, 0x73, false)]
+    [InlineData(HotkeyCombo.Ctrl, 0x73, false)]
+    [InlineData(HotkeyCombo.Ctrl | HotkeyCombo.Alt, 0x7B, false)]
+    [InlineData(HotkeyCombo.Ctrl | HotkeyCombo.Win, 'N', false)]
+    [InlineData(HotkeyCombo.Ctrl | HotkeyCombo.Alt, 0x20, false)]
+    [InlineData(HotkeyCombo.Ctrl | HotkeyCombo.Alt, 0xE5, false)]
+    public void Hotkey_refused_when_chosen(int modifiers, int key, bool ok)
+    {
+        var reason = HotkeyCombo.Refuse(new HotkeyCombo { Modifiers = modifiers, Key = key });
+        Assert.Equal(ok, reason == null);
+        Assert.NotEqual("", reason);
     }
 
     [Theory]

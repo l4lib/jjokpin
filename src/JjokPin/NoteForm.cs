@@ -385,7 +385,7 @@ namespace JjokPin
                 oldTitle?.Dispose();
             }
             Opacity = Note.Meta.Opacity;
-            TopMost = Note.Meta.TopMost;
+            if (TopMost != Note.Meta.TopMost) TopMost = Note.Meta.TopMost; // 같은 값을 넣어도 윈폼은 창을 앞으로 꺼내 활성화한다
             pin.Active = Note.Meta.TopMost;
             pin.AccessibleName = Note.Meta.TopMost ? "항상 위 고정 해제" : "항상 위에 고정";
             foreach (var b in new[] { pin, more, close }) { b.Ink = ink; b.Soft = soft; b.Invalidate(); }
@@ -394,7 +394,7 @@ namespace JjokPin
             header.Invalidate();
         }
 
-        void SetTopMost(bool on) { Note.Meta.TopMost = on; ApplyLook(); Touch(); }
+        public void SetTopMost(bool on) { Note.Meta.TopMost = on; ApplyLook(); Touch(); }
 
         void StepFont(int by)
         {
@@ -415,11 +415,11 @@ namespace JjokPin
         void BuildMenu()
         {
             var colorName = new MenuValue();
-            var colors = Menus.Item("색");
+            var acts = new Acts(this, this, null);
+            var colors = acts.Colors;
             colors.Tag = colorName;
-            FillColors((ToolStripDropDownMenu)colors.DropDown);
             palette = new ContextMenuStrip(); // 위쪽 바 오른쪽 클릭으로 바로 여는 같은 견본
-            FillColors(palette);
+            FillColors(palette, null);
 
             // 하위 메뉴: 주 메뉴 오른쪽에 살짝 겹치고 위에서 50px 아래
             var percent = new MenuValue();
@@ -447,37 +447,16 @@ namespace JjokPin
             };
 
             var top = Menus.Item("항상 위에 고정", (s, e) => SetTopMost(!Note.Meta.TopMost));
-            // 창을 새로 띄우는 항목은 메뉴가 닫힌 뒤에 한다
-            var protect = Menus.Item("이 메모 잠그기…", (s, e) => BeginInvoke((Action)(() => app.LockNote(this))));
-            var unlock = Menus.Item("잠금 풀기…", (s, e) => BeginInvoke((Action)(() => app.UnlockNote(this))));
-            var relock = Menus.Item("지금 잠그기", (s, e) => BeginInvoke((Action)(() => { if (app.Vault.Mode == LockMode.All) app.LockNow(); else SealNote(); })));
-            var title = Menus.Item("제목 바꾸기…", (s, e) => BeginInvoke((Action)(() => app.AskTitle(this))));
-            var alias = Menus.Item("별명…", (s, e) => BeginInvoke((Action)(() => app.AskAlias(this))));
-            var unprotect = Menus.Item("잠금 없애기…", (s, e) => BeginInvoke((Action)(() => app.UnprotectNote(this))));
-            showLockItems = () =>
-            {
-                protect.Available = !Note.Encrypted && app.Vault.Mode != LockMode.All;
-                unlock.Available = app.Shut(Note);
-                relock.Available = Note.Encrypted && !Note.Sealed;
-                alias.Available = Note.Encrypted;
-                title.Available = !app.Shut(Note);
-                unprotect.Available = Note.Encrypted && !Note.Sealed && app.Vault.Mode != LockMode.All;
-            };
-            var delete = Menus.Item("삭제", (s, e) =>
-            {
-                if (!app.Shut(Note) && Note.Text.Trim().Length == 0 ||
-                    MessageBox.Show(this, "이 메모를 삭제할까요?\n데이터 폴더의 trash 에 남습니다.", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                    BeginInvoke((Action)(() => app.Delete(this))); // 메뉴가 닫힌 뒤에 창을 없앤다
-            });
+            showLockItems = acts.Refresh;
 
             menu.Items.AddRange(new ToolStripItem[]
             {
-                Menus.Item("새 메모", (s, e) => app.NewNote()), title, new ToolStripSeparator(),
+                Menus.Item("새 메모", (s, e) => app.NewNote()), acts.Title, new ToolStripSeparator(),
                 colors, opacity, new ToolStripSeparator(),
                 Menus.Item("글자 크게 (Ctrl+휠)", (s, e) => StepFont(1)),
                 Menus.Item("글자 작게", (s, e) => StepFont(-1)),
                 top, new ToolStripSeparator(),
-                protect, unlock, relock, alias, unprotect, new ToolStripSeparator(), delete,
+                acts.Protect, acts.Unlock, acts.Relock, acts.Alias, acts.Unprotect, new ToolStripSeparator(), acts.Delete,
             });
             Menus.Style(menu, Px(243), Px(30), images: false, new MenuLayout { Text = 25, Mark = 225, Value = 206, Highlight = 6, Line = 12, Separator = 1 });
             menu.Opening += (s, e) =>
@@ -499,14 +478,89 @@ namespace JjokPin
             box.ContextMenuStrip = edit;
         }
 
-        void FillColors(ToolStripDropDownMenu list)
+        /// <summary>메모 창의 메뉴와 노트 목록의 메뉴가 함께 쓰는 항목. 할 수 있는 때와 하는 일이 같다.</summary>
+        sealed class Acts
+        {
+            public readonly ToolStripMenuItem Colors, Title, Alias, Protect, Unlock, Relock, Unprotect, Delete;
+            readonly NoteForm form;
+
+            /// <param name="by">누른 창. 묻는 창이 닫히면 이 창으로 돌아간다.</param>
+            /// <param name="after">목록에서 부를 때 끝나고 할 일. 이때는 메모 창을 앞으로 꺼내지 않는다.</param>
+            public Acts(NoteForm form, Form by, Action after)
+            {
+                this.form = form;
+                var app = form.app;
+                var listed = after != null;
+                // 창을 새로 띄우거나 메모를 없애는 항목은 메뉴가 닫힌 뒤에 한다
+                ToolStripMenuItem Item(string text, Action act) => Menus.Item(text, (s, e) => by.BeginInvoke((Action)(() => { if (!form.IsDisposed) act(); after?.Invoke(); })));
+                Colors = Menus.Item("색");
+                form.FillColors((ToolStripDropDownMenu)Colors.DropDown, after);
+                Protect = Item("이 메모 잠그기…", () => app.LockNote(form, by));
+                Unlock = Item("잠금 풀기…", () => app.UnlockNote(form, listed));
+                Relock = Item("지금 잠그기", () => app.LockByHand(form));
+                Title = Item("제목 바꾸기…", () => app.AskTitle(form));
+                Alias = Item("별명…", () => app.AskAlias(form));
+                Unprotect = Item("잠금 없애기…", () => app.UnprotectNote(form));
+                Delete = Item("삭제", () => form.AskDelete(by, listed));
+            }
+
+            public void Refresh()
+            {
+                var note = form.Note;
+                var app = form.app;
+                Protect.Available = !note.Encrypted && app.Vault.Mode != LockMode.All;
+                Unlock.Available = app.Shut(note);
+                Relock.Available = note.Encrypted && !note.Sealed;
+                Alias.Available = note.Encrypted;
+                Title.Available = !app.Shut(note);
+                Unprotect.Available = note.Encrypted && !note.Sealed && app.Vault.Mode != LockMode.All;
+            }
+        }
+
+        /// <summary>삭제할지 묻는다. 메모 창에서는 빈 메모를 묻지 않고 지운다. 목록에서는 다른 줄을 고른 것일 수 있어 늘 묻는다.</summary>
+        public void AskDelete(Form by, bool always)
+        {
+            if (!always && !app.Shut(Note) && Note.Text.Trim().Length == 0 ||
+                MessageBox.Show(by, "이 메모를 삭제할까요?\n데이터 폴더의 trash 에 남습니다.", "쪽핀", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                if (!discarded) app.Delete(this, by);
+        }
+
+        /// <summary>노트 목록에서 이 메모의 줄을 오른쪽 클릭했을 때의 메뉴.</summary>
+        public ContextMenuStrip ListMenu(Form list, Action after)
+        {
+            var acts = new Acts(this, list, after);
+            acts.Refresh();
+            acts.Title.Tag = new MenuValue { Text = "F2" };
+            acts.Delete.Tag = new MenuValue { Text = "Delete" };
+            acts.Title.AccessibleName = "제목 바꾸기, F2";
+            acts.Delete.AccessibleName = "삭제, Delete";
+            acts.Colors.Tag = new MenuValue { Text = Palette.ColorNames[Note.Meta.Color] };
+            acts.Colors.AccessibleName = "색, " + Palette.ColorNames[Note.Meta.Color];
+            var hide = Menus.Item(Note.Meta.Hidden ? "다시 보이기" : "숨기기", (s, e) => list.BeginInvoke((Action)(() =>
+            {
+                if (IsDisposed) return;
+                if (Note.Meta.Hidden) ShowBehind(list); else HideNote();
+                after();
+            })));
+            var row = new ContextMenuStrip();
+            row.Items.AddRange(new ToolStripItem[]
+            {
+                acts.Title, acts.Alias, acts.Colors, new ToolStripSeparator(),
+                acts.Protect, acts.Unlock, acts.Relock, new ToolStripSeparator(), hide, acts.Delete,
+            });
+            Menus.Style(row, Px(243), Px(30), images: false, new MenuLayout { Text = 25, Mark = 225, Value = 206, Highlight = 6, Line = 12, Separator = 1 });
+            Menus.Refit(row);
+            return row;
+        }
+
+        void FillColors(ToolStripDropDownMenu list, Action after)
         {
             list.Items.Add(Menus.Heading("색"));
             var swatches = new ToolStripMenuItem[Palette.ColorNames.Length];
             for (var i = 0; i < swatches.Length; i++)
             {
                 var index = i;
-                swatches[i] = Menus.Item(Palette.ColorNames[i], (s, e) => { Note.Meta.Color = index; ApplyLook(); Touch(); });
+                swatches[i] = Menus.Item(Palette.ColorNames[i], (s, e) => { Note.Meta.Color = index; ApplyLook(); Touch(); after?.Invoke(); });
                 swatches[i].ImageScaling = ToolStripItemImageScaling.None;
                 list.Items.Add(swatches[i]);
             }
@@ -529,16 +583,33 @@ namespace JjokPin
             old?.Dispose();
         }
 
+        bool behind;
+        protected override bool ShowWithoutActivation => behind;
+
+        /// <summary>숨긴 메모를 다시 보이되, 지금 쓰는 창(노트 목록)을 앞에 둔다.</summary>
+        void ShowBehind(Form front)
+        {
+            Place();
+            behind = true;
+            try { Show(); } finally { behind = false; }
+            front.BringToFront();
+        }
+
         public void BringUp()
+        {
+            Place();
+            Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
+            FocusContent();
+        }
+
+        void Place()
         {
             if (Note.Meta.Hidden) { Note.Meta.Hidden = false; Touch(); }
             var fit = FitToScreens(new NoteMeta { X = Note.Meta.X, Y = Note.Meta.Y, Width = Width, Height = Height }); // 저장된 크기는 화면보다 클 수 있다
             if (Size == opened) opened = new Size(fit.Width, fit.Height);
             Bounds = new Rectangle(fit.X, fit.Y, fit.Width, fit.Height);
-            Show();
-            WindowState = FormWindowState.Normal;
-            Activate();
-            FocusContent();
         }
 
         public void HideNote()

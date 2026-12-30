@@ -40,7 +40,8 @@ namespace JjokPin.Core
         public static string Heading(Note note, bool shut) => shut || note.Sealed ? Cover(note) : Name(note);
 
         public static string Preview(Note note, Reveal reveal) => !Hide(note, reveal) ? Preview(note.Text)
-            : note.Encrypted ? "글은 암호로 잠겨 있어요." : UnfinishedNotice + " 암호를 넣으면 이어서 잠급니다.";
+            : note.Sealed ? "글은 암호로 잠겨 있어요."
+            : note.Encrypted ? "잠금을 풀어 둔 메모예요." : UnfinishedNotice + " 암호를 넣으면 이어서 잠급니다.";
 
         public static bool Matches(Note note, string query, Reveal reveal) => Hide(note, reveal) ? Matches(Title(note, reveal), query) : Matches(note.Text, query) || note.Title != null && Matches(note.Title, query);
 

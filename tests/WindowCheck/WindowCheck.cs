@@ -38,7 +38,7 @@ static partial class WindowCheck
         app.NewNote();
         Pump(20);
         var form = Forms(app).Last();
-        app.Delete(form);
+        app.Delete(form, null);
         Pump(10);
         return new WeakReference(form);
     }
@@ -196,9 +196,12 @@ static partial class WindowCheck
     static int Main(string[] args)
     {
         Application.EnableVisualStyles();
-        // 인자 lock 은 잠그기만, rest 는 나머지만. 없으면 모두
-        if (args.FirstOrDefault() != "rest") Locks();
-        if (args.FirstOrDefault() == "lock") { Console.WriteLine("failed " + failed); return failed; }
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        // 인자 lock 은 잠그기만, list 는 목록 메뉴만, keys 는 지금 잠그기 알림과 단축키만, rest 는 나머지만. 없으면 모두
+        var part = args.FirstOrDefault();
+        if (part == null || part == "lock") Locks();
+        if (part == null || part == "list" || part == "keys") Lists(part != "keys", part != "list");
+        if (part != null && part != "rest") { Console.WriteLine("failed " + failed); return failed; }
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-window-" + Guid.NewGuid().ToString("N"));
         var store = new NoteStore(dir);
         store.EnsureWritable();

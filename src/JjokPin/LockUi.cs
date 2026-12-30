@@ -255,6 +255,39 @@ namespace JjokPin
         }
     }
 
+    /// <summary>누른 일의 결과를 알리는 작은 창. 알림을 꺼 두어도 보이고, 다른 일을 막지 않는다.</summary>
+    sealed class NoticeForm : CardForm
+    {
+        const int Wide = 440;
+        readonly string title;
+        readonly Font heading = new Font("Malgun Gothic", 15f, FontStyle.Bold);
+
+        static int Lines(string message)
+        {
+            using (var font = new Font("Malgun Gothic", 9f))
+                return (int)Math.Ceiling(TextRenderer.MeasureText(message, font, new Size(Menus.S(Wide - 62), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height / Menus.Scale);
+        }
+
+        public NoticeForm(string title, string message) : base("쪽핀 " + title, Wide, 74 + Lines(message) + 28 + 58)
+        {
+            this.title = title;
+            TopMost = true; // 항상 위에 고정한 메모에 가리지 않게
+            ShowInTaskbar = false;
+            AccessibleRole = AccessibleRole.Alert;
+            AccessibleDescription = message;
+            Controls.Add(new Label { Text = message, ForeColor = Ink, UseMnemonic = false, Location = new Point(Px(30), Px(66)), Size = new Size(ClientSize.Width - Px(56), Px(Lines(message) + 8)) });
+            var ok = MakeButton("확인", DialogResult.OK, ClientSize.Width - Px(112), ClientSize.Height - Px(58), 82, Theme.P.Accent, Theme.P.AccentText);
+            ok.Click += (s, e) => Close();
+            AcceptButton = CancelButton = ok;
+        }
+
+        protected override void OnShown(EventArgs e) { base.OnShown(e); Activate(); }
+
+        protected override void OnPaint(PaintEventArgs e) { base.OnPaint(e); DrawAt(e.Graphics, title, heading, 30, 46, Ink); }
+
+        protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) heading.Dispose(); }
+    }
+
     /// <summary>제목과 설명이 있는 선택 단추.</summary>
     sealed class RoundRadio : RadioButton
     {

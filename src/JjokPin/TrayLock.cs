@@ -76,6 +76,46 @@ namespace JjokPin
             Application.OpenForms.OfType<KeepForm>().FirstOrDefault()?.Close();
         }
 
+        // 글이 보이는 잠금 메모와, 전체 잠금을 푼 동안의 모든 메모
+        bool Unlocked(NoteForm f) => f.Note.Encrypted && !f.Note.Sealed || vault.Mode == LockMode.All && !session.Shut(f.Note);
+
+        /// <summary>사람이 ‘지금 잠그기’를 눌렀을 때. 화면에서 달라지는 것이 없으면 까닭을 알린다. 자동 잠금, 윈도우 잠금, 절전에서는 LockNow 를 바로 부른다.</summary>
+        /// <param name="only">고른 메모 방식에서 이 메모만 잠근다.</param>
+        public void LockByHand(NoteForm only = null)
+        {
+            if (vault.Mode == LockMode.All) only = null;
+            var open = forms.Where(f => (only == null || f == only) && Unlocked(f)).ToList();
+            var wasOpen = session.Ring != null;
+            var told = saveErrorShown;
+            saveErrorShown = true; // 저장하지 못한 까닭은 아래에서 함께 알린다
+            if (only == null) LockNow();
+            else { only.SealNote(); RefreshList(); }
+            var left = open.Count(f => !f.IsDisposed && Unlocked(f));
+            if (left == 0) saveErrorShown = saveErrorShown && told;
+
+            if (left > 0)
+                Notice("잠그지 못했습니다", "저장하지 못한 메모 " + left + "개는 글을 잃지 않게 열어 두었습니다. 저장할 수 있게 되면 다시 잠가 주세요.\n\n까닭: " + saveError);
+            else if (only != null || open.Any(f => f.Visible)) CloseNotice(); // 자물쇠나 목록의 줄이 달라져 보인다
+            else if (open.Count > 0 || wasOpen) Notice("잠갔습니다", open.Count == 0 ? "모든 메모를 잠갔습니다." : "풀려 있던 메모 " + open.Count + "개를 잠갔습니다. 숨겨 둔 메모라 화면에는 보이지 않습니다.");
+            else if (vault.Mode == LockMode.All || forms.Any(f => f.Note.Sealed))
+                Notice("이미 잠겨 있습니다", "풀려 있는 메모가 없습니다." + (vault.Mode == LockMode.All ? "" : "\n\n다른 메모도 잠그려면 " + HowToLock));
+            else Notice("잠글 메모가 없습니다", "‘지금 잠그기’는 암호로 잠갔다가 풀어 둔 메모를 다시 잠급니다. 아직 잠근 메모가 없습니다.\n\n메모를 잠그려면 " + HowToLock);
+        }
+
+        const string HowToLock = "그 메모의 … 메뉴나 노트 목록의 오른쪽 클릭 메뉴에서 ‘이 메모 잠그기…’를 누르세요.";
+
+        NoticeForm notice;
+
+        void CloseNotice() { if (notice != null && !notice.IsDisposed) notice.Close(); }
+
+        /// <summary>누른 일의 결과를 알린다. 여러 번 눌러도 창은 하나다.</summary>
+        void Notice(string title, string text)
+        {
+            CloseNotice();
+            notice = new NoticeForm(title, text) { Icon = AppIcon };
+            notice.Show();
+        }
+
         // 고른 메모: 그 메모를 쓰지 않은 시간으로 하나씩. 전체: 컴퓨터를 쓰지 않은 시간으로 한꺼번에
         void LockIdle()
         {
@@ -164,7 +204,8 @@ namespace JjokPin
         void ILockView.Seal(Note note) => forms.FirstOrDefault(f => f.Note == note)?.SealNote();
 
         /// <summary>잠긴 메모를 눌렀을 때.</summary>
-        public void UnlockNote(NoteForm form)
+        /// <param name="stay">목록에서 풀 때: 메모 창을 앞으로 꺼내지 않는다.</param>
+        public void UnlockNote(NoteForm form, bool stay = false)
         {
             if (vault.Mode == LockMode.All && session.Ring == null) { session.UnlockAll(); return; }
             var name = form.Note.Meta.Alias;
@@ -178,18 +219,19 @@ namespace JjokPin
             if (!ok) return;
             var failed = keys == null ? new List<string>() : session.Finish(keys);
             form.ShowContent();
-            form.BringUp();
+            if (!stay) form.BringUp();
             Report(failed, 0);
         }
 
         /// <summary>‘이 메모 잠그기’. 암호가 없으면 먼저 정한다.</summary>
-        public void LockNote(NoteForm form)
+        public void LockNote(NoteForm form, Form by)
         {
             var keys = vault.HasPassword ? AskPassword("이 메모 잠그기", "마스터 암호를 넣으면 이 메모를 암호화합니다.") : CreatePassword();
             RefreshTrayMenu();
-            if (keys == null || !form.Save()) return;
+            if (keys == null) return;
+            if (!form.Save()) { Tell(by, "저장하지 못해 잠그지 않았습니다. 메모는 그대로 있습니다.\n\n" + saveError); return; }
             try { vault.Lock(form.Note, keys); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(form, "잠그지 못했습니다. 메모는 그대로 있습니다.\n\n" + e.Message); return; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(by, "잠그지 못했습니다. 메모는 그대로 있습니다.\n\n" + e.Message); return; }
             form.ShowContent(); // 다른 편집기로 고친 글이면 창의 글과 다르다
             form.SealNote();
             Report(session.Finish(keys), 0); // 저장하다 남은 임시 파일의 글도 잠근다
@@ -199,7 +241,7 @@ namespace JjokPin
         {
             if (!Sure(form, "이 메모의 잠금을 없앨까요?\n암호 없이 누구나 읽을 수 있는 보통 텍스트 파일로 바뀝니다.")) return;
             if (form.Note.Sealed) { Tell(form, "그사이 자동으로 잠겼습니다. 다시 풀고 해 주세요."); return; }
-            if (!form.Save()) return;
+            if (!form.Save()) { Tell(form, "저장하지 못해 잠금을 없애지 않았습니다. 메모는 그대로 있습니다.\n\n" + saveError); return; }
             try { vault.Unprotect(form.Note); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(form, "잠금을 없애지 못했습니다. 메모는 잠긴 채로 있습니다.\n\n" + e.Message); }
             form.ShowContent();
@@ -218,9 +260,11 @@ namespace JjokPin
         Note titled;
 
         /// <summary>따로 제목을 정한다. 비우면 첫 줄이 제목이다.</summary>
-        public void AskTitle(NoteForm form)
+        /// <param name="tell">잠긴 메모면 할 수 없는 까닭을 알린다.</param>
+        public void AskTitle(NoteForm form, bool tell = false)
         {
             PromptForm open;
+            if (Shut(form.Note) && tell) Notice("제목을 바꿀 수 없습니다", "잠긴 메모입니다. 잠금을 푼 뒤에 바꿀 수 있습니다." + (form.Note.Encrypted ? " 구별할 이름이 필요하면 별명을 쓰세요." : ""));
             if (Shut(form.Note) || Prompting(out open)) return;
             var hide = HideLocked && form.Note.Encrypted;
             using (var dialog = new PromptForm("제목 바꾸기", "비우면 메모의 첫 줄을 제목으로 씁니다." + (form.Note.Encrypted ? "\n제목도 글과 함께 암호화합니다." : ""),

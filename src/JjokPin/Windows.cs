@@ -7,32 +7,36 @@ using JjokPin.Core;
 
 namespace JjokPin
 {
-    /// <summary>전역 단축키를 받는 보이지 않는 창.</summary>
+    /// <summary>전역 단축키를 받는 보이지 않는 창. 번호는 pressed 의 순서.</summary>
     sealed class HotkeyWindow : NativeWindow, IDisposable
     {
-        const int WmHotkey = 0x0312, Id = 1, ModNoRepeat = 0x4000;
-        readonly Action pressed;
+        const int WmHotkey = 0x0312, First = 1, ModNoRepeat = 0x4000;
+        readonly Action[] pressed;
 
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, int modifiers, int key);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-        public HotkeyWindow(Action pressed)
+        public HotkeyWindow(params Action[] pressed)
         {
             this.pressed = pressed;
             CreateHandle(new CreateParams());
         }
 
-        public bool Register(HotkeyCombo combo)
-        {
-            Unregister();
-            return RegisterHotKey(Handle, Id, combo.Modifiers | ModNoRepeat, combo.Key);
-        }
+        public bool Register(int index, HotkeyCombo combo) => RegisterHotKey(Handle, First + index, combo.Modifiers | ModNoRepeat, combo.Key);
 
-        public void Unregister() => UnregisterHotKey(Handle, Id);
+        public void Unregister() { for (var i = 0; i < pressed.Length; i++) UnregisterHotKey(Handle, First + i); }
+
+        /// <summary>다른 프로그램이나 윈도우가 쓰고 있지 않은 조합인지 잠깐 등록해 본다.</summary>
+        public bool Free(HotkeyCombo combo)
+        {
+            var id = First + pressed.Length;
+            return RegisterHotKey(Handle, id, combo.Modifiers | ModNoRepeat, combo.Key) && UnregisterHotKey(Handle, id);
+        }
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == WmHotkey && (int)m.WParam == Id) pressed();
+            var index = m.Msg == WmHotkey ? (int)m.WParam - First : -1;
+            if (index >= 0 && index < pressed.Length) pressed[index]();
             base.WndProc(ref m);
         }
 

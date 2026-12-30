@@ -38,6 +38,18 @@ namespace JjokPin.Core
             return isFunctionKey || modifierCount >= 2;
         }
 
+        /// <summary>새로 정하기에 알맞지 않은 조합이면 이유, 괜찮으면 null. 이미 저장해 둔 조합은 막지 않는다.</summary>
+        public static string Refuse(HotkeyCombo combo)
+        {
+            if ((combo.Modifiers & Win) != 0) return "윈도우 키가 든 조합은 윈도우가 쓰는 키라 정할 수 없습니다.";
+            if (combo.Key == 0x7B) return "F12는 윈도우가 쓰는 키라 정할 수 없습니다.";
+            if (combo.Key == 0x73 && (combo.Modifiers == Alt || combo.Modifiers == Ctrl)) return combo + "는 창이나 탭을 닫는 키라 정할 수 없습니다.";
+            if (KeyCode(((char)combo.Key).ToString()) == 0 && (combo.Key < 0x70 || combo.Key > 0x7B)) return "글자(A~Z), 숫자, F1~F11만 쓸 수 있습니다.";
+            HotkeyCombo same;
+            return TryParse(combo.ToString(), out same) && same.Equals(combo) ? null
+                : "글자와 숫자는 Ctrl, Alt, Shift 가운데 둘 이상과, F1~F11은 Ctrl이나 Alt와 함께 눌러 주세요.";
+        }
+
         static int KeyCode(string p)
         {
             if (p.Length == 1 && (p[0] >= 'A' && p[0] <= 'Z' || p[0] >= '0' && p[0] <= '9')) return p[0];

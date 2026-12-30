@@ -17,10 +17,11 @@ namespace JjokPin
         readonly Settings settings;
         readonly List<NoteForm> forms = new List<NoteForm>();
         readonly NotifyIcon tray;
-        readonly HotkeyWindow hotkey;
+        readonly HotkeyWindow hotkeys;
         readonly Control ui = new Control();
         readonly RegisteredWaitHandle showWait;
         bool saveErrorShown;
+        string saveError; // 마지막으로 저장하지 못한 이유
 
         public Icon AppIcon { get; }
         public string FontFamily => settings.FontFamily;
@@ -44,7 +45,7 @@ namespace JjokPin
 
             var menu = new ContextMenuStrip();
             var dark = Menus.Item("어두운 테마", (s, e) => SetTheme(!Theme.Dark));
-            lockNow = Menus.Item("지금 잠그기", (s, e) => LockNow());
+            lockNow = Menus.Item("지금 잠그기", (s, e) => LockByHand());
             menu.Items.AddRange(new ToolStripItem[]
             {
                 Menus.Heading("쪽핀"), new ToolStripSeparator(),
@@ -72,9 +73,8 @@ namespace JjokPin
             tray = new NotifyIcon { Icon = new Icon(AppIcon, SystemInformation.SmallIconSize), Text = "쪽핀", ContextMenuStrip = menu, Visible = true };
             tray.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowAll(); };
 
-            hotkey = new HotkeyWindow(NewNote);
-            if (!RegisterHotkey(settings.Hotkey))
-                Balloon("단축키 " + settings.Hotkey + " 를 쓸 수 없습니다. 다른 프로그램이 쓰고 있을 수 있습니다. 설정에서 바꿔 주세요.");
+            hotkeys = new HotkeyWindow(NewNote, ShowAll, HideAll, OpenList, () => LockByHand()); // Settings.HotkeyNames 와 같은 순서
+            RegisterHotkeys();
 
             var rescued = vault.Mode == LockMode.All ? 0 : store.Rescue();
             foreach (var note in store.LoadAll()) Open(note);
@@ -124,7 +124,7 @@ namespace JjokPin
         public bool Save(Note note)
         {
             try { session.Save(store, note); saveErrorShown = false; return true; }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { SaveFailed(e); return false; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { saveError = e.Message; SaveFailed(e); return false; }
         }
 
         void SaveFailed(Exception e)
@@ -135,10 +135,10 @@ namespace JjokPin
             Balloon("저장하지 못했습니다: " + e.Message);
         }
 
-        public void Delete(NoteForm form)
+        public void Delete(NoteForm form, Form by)
         {
             try { store.MoveToTrash(form.Note); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { SaveFailed(e); return; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Tell(by, "삭제하지 못했습니다. 메모는 그대로 있습니다.\n\n" + e.Message); return; }
             forms.Remove(form);
             form.Discard();
         }
@@ -156,7 +156,7 @@ namespace JjokPin
 
         void OpenList()
         {
-            if (list == null || list.IsDisposed) list = new ListForm(() => forms, () => session.Reveal, settings.HideFromCapture) { Icon = AppIcon };
+            if (list == null || list.IsDisposed) list = new ListForm(this, () => forms, () => session.Reveal, settings.HideFromCapture) { Icon = AppIcon };
             list.Show();
             list.Activate();
         }
@@ -191,32 +191,50 @@ namespace JjokPin
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { SaveFailed(e); }
         }
 
-        bool RegisterHotkey(string text)
+        /// <summary>정해 둔 단축키를 모두 등록한다. 쓸 수 없는 것은 한 번에 알린다.</summary>
+        void RegisterHotkeys()
         {
+            hotkeys.Unregister();
+            var keys = settings.Hotkeys;
             HotkeyCombo combo;
-            return HotkeyCombo.TryParse(text, out combo) && hotkey.Register(combo);
+            var bad = keys.Where((k, i) => k.Length > 0 && !(HotkeyCombo.TryParse(k, out combo) && hotkeys.Register(i, combo))).ToList();
+            if (bad.Count > 0) Balloon("단축키 " + string.Join(", ", bad) + " 를 쓸 수 없습니다. 다른 프로그램이 쓰고 있을 수 있습니다. 설정에서 바꿔 주세요.");
+        }
+
+        // 설정 창에 보일 말: 정해 둔 것 가운데 첫 번째와 나머지 수
+        string HotkeyState
+        {
+            get
+            {
+                var set = settings.Hotkeys.Select((k, i) => k.Length == 0 ? null : Settings.HotkeyNames[i] + " " + k).Where(t => t != null).ToList();
+                return set.Count == 0 ? "없음" : set[0] + (set.Count > 1 ? " 외 " + (set.Count - 1) + "개" : "");
+            }
+        }
+
+        string OpenHotkeys(Form owner)
+        {
+            using (var dialog = new HotkeyForm(settings.Hotkeys, hotkeys.Free) { Icon = AppIcon })
+                if (dialog.ShowDialog(owner) == DialogResult.OK) { settings.Hotkeys = dialog.Hotkeys; SaveSettings(); }
+            return HotkeyState;
         }
 
         void OpenSettings()
         {
             var open = Application.OpenForms.OfType<SettingsForm>().FirstOrDefault();
             if (open != null) { open.Activate(); return; }
-            hotkey.Unregister();
-            using (var dialog = new SettingsForm(settings.Hotkey, StartupShortcut.Exists(), LockState, OpenLock) { Icon = AppIcon })
+            hotkeys.Unregister(); // 단축키 칸에서 지금 쓰는 조합도 누를 수 있게
+            try
             {
-                var wasAtStartup = dialog.RunAtStartup;
-                var ok = dialog.ShowDialog() == DialogResult.OK;
-                if (ok)
+                using (var dialog = new SettingsForm(StartupShortcut.Exists(), HotkeyState, OpenHotkeys, LockState, OpenLock) { Icon = AppIcon })
                 {
-                    settings.Hotkey = dialog.Hotkey;
-                    SaveSettings();
+                    var wasAtStartup = dialog.RunAtStartup;
+                    if (dialog.ShowDialog() != DialogResult.OK) return;
                     // 값을 바꿨을 때만 손댄다(다른 폴더의 쪽핀이 만든 바로가기를 덮지 않게)
                     try { if (dialog.RunAtStartup != wasAtStartup) StartupShortcut.Set(dialog.RunAtStartup); }
                     catch (Exception e) { MessageBox.Show("시작 시 실행 설정을 바꾸지 못했습니다.\n\n" + e.Message, "쪽핀"); }
                 }
-                if (!RegisterHotkey(settings.Hotkey))
-                    Balloon("단축키 " + settings.Hotkey + " 를 쓸 수 없습니다. 다른 조합을 골라 주세요.");
             }
+            finally { RegisterHotkeys(); }
         }
 
         void Balloon(string text) => tray.ShowBalloonTip(5000, "쪽핀", text, ToolTipIcon.Warning);
@@ -249,7 +267,7 @@ namespace JjokPin
                 SystemEvents.SessionEnding -= OnSessionEnding;
                 StopLock();
                 showWait?.Unregister(null);
-                hotkey.Dispose();
+                hotkeys.Dispose();
                 tray.Visible = false;
                 tray.Dispose();
                 foreach (var f in forms.ToArray()) f.Discard();

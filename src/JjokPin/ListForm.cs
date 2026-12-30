@@ -9,7 +9,7 @@ using JjokPin.Core;
 
 namespace JjokPin
 {
-    /// <summary>노트 목록. 누르거나 Enter 를 치면 그 메모가 앞으로 온다.</summary>
+    /// <summary>노트 목록. 누르거나 Enter 를 치면 그 메모가 앞으로 오고, 오른쪽 클릭이나 메뉴 키로 메뉴를 연다.</summary>
     sealed class ListForm : CardForm
     {
         sealed class Row
@@ -21,15 +21,30 @@ namespace JjokPin
             public override string ToString() => NoteList.Title(Note, Reveal) + ", " + Palette.ColorNames[Note.Meta.Color] + (Note.Meta.Hidden ? ", 숨김" : "");
         }
 
+        // 오른쪽 클릭, 메뉴 키, Shift+F10 은 모두 WM_CONTEXTMENU 로 온다. 키보드로 열면 자리가 (-1, -1)이다
+        sealed class MenuList : ListBox
+        {
+            public Action<Point?> Menu;
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg != 0x7B) { base.WndProc(ref m); return; }
+                var at = unchecked((int)m.LParam.ToInt64());
+                Menu(at == -1 ? (Point?)null : PointToClient(new Point((short)(at & 0xFFFF), (short)(at >> 16))));
+            }
+        }
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
 
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hWnd, string app, string id);
 
+        readonly TrayApp app;
         readonly Func<IEnumerable<NoteForm>> notes;
         readonly Func<Reveal> reveal;
         readonly TextBox search;
         readonly RoundCheck hidden;
-        readonly ListBox list;
+        readonly MenuList list;
+        ContextMenuStrip menu;
         readonly Label empty;
         readonly Font heading = new Font("Malgun Gothic", 16.5f, FontStyle.Bold);
         readonly Font strong = new Font("Malgun Gothic", 10.5f, FontStyle.Bold);
@@ -40,8 +55,9 @@ namespace JjokPin
         // 화면이 좁으면 오른쪽 칸과 체크 상자를 오른쪽 끝에 맞춰 당긴다
         int Narrow => Math.Max(0, Px(940) - ClientSize.Width);
 
-        public ListForm(Func<IEnumerable<NoteForm>> notes, Func<Reveal> reveal, bool hideFromCapture) : base("쪽핀 노트 목록", 940, 610)
+        public ListForm(TrayApp app, Func<IEnumerable<NoteForm>> notes, Func<Reveal> reveal, bool hideFromCapture) : base("쪽핀 노트 목록", 940, 610)
         {
+            this.app = app;
             this.notes = notes;
             this.reveal = reveal;
             HandleCreated += (s, e) => Desktop.HideFromCapture(this, hideFromCapture && reveal() != Reveal.Plain);
@@ -53,7 +69,7 @@ namespace JjokPin
             search.HandleCreated += (s, e) => SendMessage(search.Handle, 0x1501, (IntPtr)1, "제목이나 내용 검색"); // EM_SETCUEBANNER
             hidden = new RoundCheck { Text = "숨긴 메모 포함", Checked = true, Font = small, Location = new Point(w - Px(166), Px(110)), Size = new Size(Px(126), Px(18)), TextAt = Px(24) };
             hidden.BackColor = Theme.Rgb(Theme.P.SurfaceHover);
-            list = new ListBox
+            list = new MenuList
             {
                 DrawMode = DrawMode.OwnerDrawVariable, BorderStyle = BorderStyle.None, IntegralHeight = false,
                 BackColor = BackColor, ForeColor = Ink, Location = new Point(Px(36), Px(198)), // 스크롤 막대는 오른쪽 여백에 둔다(생겨도 열이 안 밀리게)
@@ -78,8 +94,19 @@ namespace JjokPin
                 var at = list.IndexFromPoint(e.Location);
                 if (e.Button == MouseButtons.Left && at >= 0 && list.GetItemRectangle(at).Contains(e.Location)) Raise(at);
             };
+            list.Menu = at => OpenMenu(at);
             KeyDown += (s, e) =>
             {
+                var row = (list.Focused || search.Focused) && list.Visible ? list.SelectedItem as Row : null;
+                // 검색 칸의 Delete 는 글자를 지운다
+                if (row != null && (e.KeyData == Keys.F2 || e.KeyData == Keys.Delete && list.Focused))
+                {
+                    e.SuppressKeyPress = true;
+                    if (row.Form.IsDisposed) { Reload(); return; }
+                    if (e.KeyCode == Keys.F2) app.AskTitle(row.Form, true); else row.Form.AskDelete(this, true);
+                    After();
+                    return;
+                }
                 if (e.KeyCode == Keys.Enter && (list.Focused || search.Focused) && list.Items.Count > 0)
                 {
                     e.SuppressKeyPress = true;
@@ -92,6 +119,23 @@ namespace JjokPin
             ActiveControl = search;
         }
 
+        void OpenMenu(Point? where)
+        {
+            var at = where == null ? list.SelectedIndex : list.IndexFromPoint(where.Value);
+            if (at < 0 || at >= list.Items.Count || where != null && !list.GetItemRectangle(at).Contains(where.Value)) return;
+            list.SelectedIndex = at; // 키보드로 열 때 고른 줄이 화면 밖이면 보이는 곳으로 온다
+            var row = (Row)list.Items[at];
+            if (row.Form.IsDisposed) { Reload(); return; }
+            list.Focus();
+            menu?.Dispose();
+            menu = row.Form.ListMenu(this, After);
+            var r = list.GetItemRectangle(at);
+            menu.Show(list, where ?? new Point(r.X + Px(45), r.Y + Px(38)));
+            if (where == null) menu.Items.Cast<ToolStripItem>().First(i => i.Available).Select();
+        }
+
+        void After() { if (!IsDisposed && Visible) Reload(); }
+
         void Raise(int index)
         {
             var row = (Row)list.Items[index];
@@ -103,6 +147,7 @@ namespace JjokPin
         public void Reload()
         {
             var selected = (list.SelectedItem as Row)?.Form;
+            var was = list.SelectedIndex;
             var top = list.TopIndex;
             var show = reveal();
             var rows = notes()
@@ -113,9 +158,9 @@ namespace JjokPin
             list.Items.Clear();
             list.Items.AddRange(rows);
             var at = Array.FindIndex(rows, r => ((Row)r).Form == selected);
-            if (rows.Length > 0) list.SelectedIndex = Math.Max(0, at);
-            if (top < rows.Length) list.TopIndex = top;
+            if (rows.Length > 0) list.SelectedIndex = at >= 0 ? at : Math.Max(0, Math.Min(was, rows.Length - 1)); // 고른 메모가 목록에서 빠졌으면 그 자리의 줄
             list.EndUpdate();
+            if (top < rows.Length) list.TopIndex = top; // 다시 그리기를 켠 뒤에 넣어야 목록이 맨 위로 돌아가지 않는다
             empty.Text = search.Text.Trim().Length > 0 ? "찾는 메모가 없어요." : "보여 줄 메모가 없어요.";
             empty.Visible = rows.Length == 0;
             list.Visible = rows.Length > 0;
@@ -179,7 +224,7 @@ namespace JjokPin
         {
             base.OnPaint(e);
             DrawAt(e.Graphics, "노트 목록", heading, 36, 48, Ink);
-            DrawAt(e.Graphics, "메모를 누르면 해당 메모가 앞으로 옵니다.", small, 36, 74, Muted);
+            DrawAt(e.Graphics, "메모를 누르면 앞으로 옵니다. 오른쪽 클릭하면 제목, 색, 잠금 등을 바꿀 수 있어요.", small, 36, 74, Muted);
             DrawAt(e.Graphics, "메모", strong, 52, 174, Muted);
             DrawAt(e.Graphics, "색", strong, 654 - (int)(Narrow / Menus.Scale), 174, Muted);
             DrawAt(e.Graphics, "수정한 시각", strong, 750 - (int)(Narrow / Menus.Scale), 174, Muted);
@@ -202,6 +247,7 @@ namespace JjokPin
         {
             base.Dispose(disposing);
             if (!disposing) return;
+            menu?.Dispose();
             foreach (var f in new[] { heading, strong, name, small, tiny }) f.Dispose();
         }
     }
