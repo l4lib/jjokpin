@@ -189,7 +189,7 @@ namespace JjokPin
             foreach (var f in forms) f.SetTopMost(on, true);
             // 고정을 바꾼 창은 맨 앞으로 나오므로 겹친 순서를 되돌린다. 설정이나 암호 창이 떠 있으면 메모를 누를 수 없으니 그 창이 앞이다
             // 노트 목록은 고정한 메모보다 늘 뒤에 있으므로 건드리지 않는다(다른 프로그램 앞으로 나오지 않게)
-            Desktop.Stack(order.Where(f => f.TopMost == on && !(f is ListForm)).OrderBy(f => on && f is NoteForm));
+            Desktop.Stack(order.Where(f => Desktop.OnTop(f) == on && !(f is ListForm)).OrderBy(f => on && f is NoteForm));
             RefreshStatus();
         }
 

@@ -24,6 +24,8 @@ static partial class WindowCheck
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int max);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
+
     const string Gate = "쪽핀 풀기";
 
     static List<string> Visible(uint thread)
@@ -34,7 +36,9 @@ static partial class WindowCheck
             if (!IsWindowVisible(h)) return true;
             var text = new StringBuilder(200);
             GetWindowText(h, text, 200);
-            seen.Add(text.ToString());
+            var kind = new StringBuilder(100);
+            if (text.Length == 0 && GetClassName(h, kind, 100) == 0) return true; // 보는 사이에 사라진 창
+            seen.Add(text.Length > 0 ? text.ToString() : "(no title) " + kind);
             return true;
         }, IntPtr.Zero);
         return seen;
@@ -48,7 +52,7 @@ static partial class WindowCheck
         var ui = GetCurrentThreadId();
         var leaks = new HashSet<string>();
         var stop = false;
-        var spy = new Thread(() => { while (!stop) { foreach (var w in Visible(ui)) if (w != Gate) lock (leaks) leaks.Add(w.Length == 0 ? "(no title)" : w); Thread.Sleep(1); } }) { IsBackground = true };
+        var spy = new Thread(() => { while (!stop) { foreach (var w in Visible(ui)) if (w != Gate) lock (leaks) leaks.Add(w); Thread.Sleep(1); } }) { IsBackground = true };
         spy.Start();
         act();
         Pump(500);

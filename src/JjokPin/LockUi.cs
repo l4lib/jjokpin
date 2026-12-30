@@ -196,6 +196,11 @@ namespace JjokPin
             return forms.OrderBy(f => f.IsHandleCreated && order.TryGetValue(f.Handle, out var at) ? at : int.MaxValue).ToList();
         }
 
+        /// <summary>항상 위에 두거나 푼다. 윈폼의 TopMost 는 늘 그 창을 활성화해서, 쓰던 창에서 키보드를 가져온다(숨긴 창으로도 간다). 그래서 메모에는 쓰지 않는다.</summary>
+        public static void OnTop(Form form, bool on, bool activate) => SetWindowPos(form.Handle, (IntPtr)(on ? -1 : -2), 0, 0, 0, 0, activate ? 3 : 0x13);
+
+        public static bool OnTop(Form form) => form is NoteForm note ? note.Note.Meta.TopMost : form.TopMost;
+
         /// <summary>첫 창을 맨 앞에(고정하지 않은 창이면 고정한 창 바로 뒤에) 두고 나머지를 그 뒤에 차례로 놓는다. 크기, 자리, 활성 창은 바꾸지 않는다.</summary>
         public static void Stack(IEnumerable<Form> frontToBack)
         {
@@ -203,7 +208,7 @@ namespace JjokPin
             foreach (var form in frontToBack.Where(f => f.IsHandleCreated))
             {
                 // NOSIZE, NOMOVE, NOACTIVATE, NOOWNERZORDER(설정 창의 주인인 메모가 딸려 움직이지 않게)
-                SetWindowPos(form.Handle, front?.Handle ?? (IntPtr)(form.TopMost ? -1 : 0), 0, 0, 0, 0, 0x213);
+                SetWindowPos(form.Handle, front?.Handle ?? (IntPtr)(OnTop(form) ? -1 : 0), 0, 0, 0, 0, 0x213);
                 front = form;
             }
             Messages(h => SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x213)); // 떠 있는 물음 상자는 그대로 맨 앞
