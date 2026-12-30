@@ -18,7 +18,6 @@ static partial class WindowCheck
     static int failed;
     static void Check(string name, bool ok, string more = "") { if (!ok) failed++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name + " " + more + (ok ? "" : " [front: " + Front() + "]")); }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder name, int max);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr hWnd, out int process);
 
     // 실패했을 때 글자가 가던 창. 다른 프로그램의 창이면 그렇다고 적는다
@@ -219,6 +218,7 @@ static partial class WindowCheck
         // 인자 lock 은 잠그기만, list 는 목록 메뉴만, keys 는 다시 잠그기 알림과 단축키만, shut 은 쪽핀 잠금만, settings 는 트레이 메뉴와 설정만, pin 은 모두 고정만, rest 는 나머지만. 없으면 모두
         var part = args.FirstOrDefault();
         if (part == "shots") { Shots(args[1]); Console.WriteLine("failed " + failed); return failed; } // 그림만: shots <폴더>
+        if (part == "typist") { Typist(args[1]); return 0; }
         if (part == null || part == "lock") Locks();
         if (part == null || part == "shut") Shuts();
         if (part == null || part == "settings") Settles();

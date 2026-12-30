@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -18,6 +19,20 @@ static partial class WindowCheck
 
     static bool Before(IntPtr a, IntPtr b) { for (var w = GetWindow(a, 2); w != IntPtr.Zero; w = GetWindow(w, 2)) if (w == b) return true; return false; }
     static Point Middle(IntPtr h) { GetWindowRect(h, out var r); return new Point((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2); }
+
+    // 다른 프로그램 노릇: 글 상자에 들어온 글을 파일에 적는다
+    static void Typist(string file)
+    {
+        var form = new Form { Text = "typist", StartPosition = FormStartPosition.Manual, Location = new Point(600, 420), TopMost = true };
+        var box = new TextBox { Dock = DockStyle.Top };
+        form.Controls.Add(box);
+        box.TextChanged += (s, e) => File.WriteAllText(file, box.Text);
+        form.Shown += (s, e) => { form.Activate(); box.Focus(); File.WriteAllText(file, ""); };
+        var end = new System.Windows.Forms.Timer { Interval = 20000 };
+        end.Tick += (s, e) => form.Close();
+        end.Start();
+        Application.Run(form);
+    }
 
     static void Pins()
     {
@@ -39,7 +54,7 @@ static partial class WindowCheck
                 var item = Field<ToolStripMenuItem>(app, "pinAll");
                 Action press = () => { item.PerformClick(); Pump(200); };
                 Action hotkey = () => { Keys2(Keys.ControlKey, Keys.Menu, Keys.P); Pump(300); };
-                Func<Form, bool> up = f => OnTop(f) && f.TopMost;
+                Func<Form, bool> up = OnTop;
 
                 Asked(First, () => app.LockNote(n[1], n[1]));
                 Check("ready: one sealed, one never shown", n[1].Note.Sealed && !n[3].IsHandleCreated && !n[3].Visible);
@@ -71,13 +86,27 @@ static partial class WindowCheck
                     typing.Focus();
                     Pump(200);
                     hotkey();
-                    Check("hotkey: all unpinned, also the hidden one", n.All(f => !f.Note.Meta.TopMost && !f.TopMost) && n.Take(3).All(f => !OnTop(f)) && !n[3].Visible && item.Text == "모두 위에 고정", item.Text);
+                    Check("hotkey: all unpinned, also the hidden one", n.All(f => !f.Note.Meta.TopMost && !OnTop(f)) && !n[3].Visible && item.Text == "모두 위에 고정", item.Text);
                     Type("a");
                     Check("the keyboard stayed in the other window", GetForegroundWindow() == other.Handle && typing.Text == "a", typing.Text);
                     hotkey();
                     Type("b");
                     Check("pinning: stayed as well", n.All(f => f.Note.Meta.TopMost) && GetForegroundWindow() == other.Handle && typing.Text == "ab", typing.Text);
                     Check("still in order", Above(n[0], n[1]) && Above(n[0], n[2]) && Above(n[1], n[2]) == between);
+                }
+                // 다른 프로그램에서 글을 쓰는 동안. 친 글자는 그 프로그램에만 들어가고, 숨긴 메모를 비롯한 어느 메모에도 들어가지 않는다
+                var written = Path.Combine(dir, "typed.txt");
+                using (var typist = Process.Start(new ProcessStartInfo(Application.ExecutablePath, "typist \"" + written + "\"") { UseShellExecute = false }))
+                {
+                    for (var i = 0; i < 100 && !File.Exists(written); i++) Pump(100);
+                    Pump(300);
+                    var texts = n.Select(f => Field<NoteEditor>(f, "box").Text).ToArray();
+                    Type("a");
+                    foreach (var c in "bc") { hotkey(); Type(c + ""); }
+                    Pump(300);
+                    var got = File.Exists(written) ? File.ReadAllText(written) : "";
+                    Check("another program: what is typed after the hotkey stays there", got == "abc" && n.Select(f => Field<NoteEditor>(f, "box").Text).SequenceEqual(texts), "got '" + got + "', notes changed " + n.Count(f => Field<NoteEditor>(f, "box").Text != texts[Array.IndexOf(n, f)]));
+                    if (!typist.HasExited) typist.Kill();
                 }
                 // 노트 목록에서 묻는 상자. 고정한 메모가 화면 가운데를 덮고 있다
                 Call(app, "OpenList");
@@ -96,7 +125,7 @@ static partial class WindowCheck
                         Check("asked from the list: the box is before the pinned notes", box != IntPtr.Zero && n.Take(3).All(f => Before(box, f.Handle) && OnTop(f)));
                         Check("  and can be clicked", GetAncestor(WindowFromPoint(Middle(box)), 2) == box);
                         hotkey();
-                        Check("  still when unpinned", n.All(f => !f.TopMost) && n.Take(3).All(f => Before(box, f.Handle)));
+                        Check("  still when unpinned", n.All(f => !OnTop(f)) && n.Take(3).All(f => Before(box, f.Handle)));
                         hotkey();
                         Check("  and pinned again", n.Take(3).All(f => OnTop(f) && Before(box, f.Handle)) && GetAncestor(WindowFromPoint(Middle(box)), 2) == box);
                         SendMessage(box, 0x111, (IntPtr)7, IntPtr.Zero); // 아니요. 진짜 윈도우에서는 예/아니요 상자가 Esc 로 닫히지 않는다
@@ -114,7 +143,7 @@ static partial class WindowCheck
                 Pump(300);
                 Check("another program is before the list", Before(program.Handle, list.Handle));
                 hotkey();
-                Check("unpinned: the list stays behind it", n.All(f => !f.TopMost) && Before(program.Handle, list.Handle) && n.Take(3).All(f => Before(f.Handle, program.Handle)));
+                Check("unpinned: the list stays behind it", n.All(f => !OnTop(f)) && Before(program.Handle, list.Handle) && n.Take(3).All(f => Before(f.Handle, program.Handle)));
                 hotkey();
                 Check("pinned: as well", n.Take(3).All(OnTop) && Before(program.Handle, list.Handle));
                 program.DestroyHandle();

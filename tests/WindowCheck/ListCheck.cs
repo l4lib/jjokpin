@@ -21,8 +21,9 @@ static partial class WindowCheck
 
     static void Keys2(params Keys[] keys)
     {
-        foreach (var k in keys) { keybd_event((byte)k, 0, 0, IntPtr.Zero); Pump(20); }
-        foreach (var k in keys.Reverse()) { keybd_event((byte)k, 0, 2, IntPtr.Zero); Pump(20); }
+        // 다 뗀 뒤에 처리한다. 단축키로 창이 뜨면 Pump 가 돌아오지 않아 Ctrl, Alt 가 눌린 채 남고, 그때 Esc 는 윈도우의 창 바꾸기(Alt+Esc)가 된다
+        foreach (var k in keys) { keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(20); }
+        foreach (var k in keys.Reverse()) { keybd_event((byte)k, 0, 2, IntPtr.Zero); Thread.Sleep(20); }
         Pump(200);
     }
 
