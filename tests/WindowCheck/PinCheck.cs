@@ -34,6 +34,13 @@ static partial class WindowCheck
         Application.Run(form);
     }
 
+    // 메모에 적힌 고정과 윈도우가 아는 것이 다른 메모
+    static string Unlike(NoteForm[] notes) => string.Join(" ", notes.Where(f => f.IsHandleCreated && ReallyOnTop(f.Handle) != f.Note.Meta.TopMost).Select(f => f.Note.Id));
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr module, string name);
+    static bool Wine => GetProcAddress(GetModuleHandle("ntdll.dll"), "wine_get_version") != IntPtr.Zero;
+
     static void Pins()
     {
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-pin-" + Guid.NewGuid().ToString("N"));
@@ -85,14 +92,17 @@ static partial class WindowCheck
                     other.Activate();
                     typing.Focus();
                     Pump(200);
+                    // 숨긴 메모를 꺼냈다 숨기면 윈도우가 다음 창을 앞으로 가져오므로, 누르기 바로 전 순서와 견준다
+                    Func<string> stack = () => string.Join(" ", new[] { 0, 1, 2 }.OrderByDescending(i => new[] { 0, 1, 2 }.Count(j => j != i && Above(n[i], n[j]))));
+                    var old = stack();
                     hotkey();
                     Check("hotkey: all unpinned, also the hidden one", n.All(f => !f.Note.Meta.TopMost && !OnTop(f)) && !n[3].Visible && item.Text == "모두 위에 고정", item.Text);
                     Type("a");
-                    Check("the keyboard stayed in the other window", GetForegroundWindow() == other.Handle && typing.Text == "a", typing.Text);
+                    Check("the keyboard stayed in the other window", GetForegroundWindow() == other.Handle && typing.Text == "a", "other '" + typing.Text + "', notes " + string.Join(" ", n.Select(f => "'" + Field<NoteEditor>(f, "box").Text + "'")));
                     hotkey();
                     Type("b");
                     Check("pinning: stayed as well", n.All(f => f.Note.Meta.TopMost) && GetForegroundWindow() == other.Handle && typing.Text == "ab", typing.Text);
-                    Check("still in order", Above(n[0], n[1]) && Above(n[0], n[2]) && Above(n[1], n[2]) == between);
+                    Check("still in order", stack() == old, old + " -> " + stack());
                 }
                 // 다른 프로그램에서 글을 쓰는 동안. 친 글자는 그 프로그램에만 들어가고, 숨긴 메모를 비롯한 어느 메모에도 들어가지 않는다
                 var written = Path.Combine(dir, "typed.txt");
@@ -128,7 +138,7 @@ static partial class WindowCheck
                         Check("  still when unpinned", n.All(f => !OnTop(f)) && n.Take(3).All(f => Before(box, f.Handle)));
                         hotkey();
                         Check("  and pinned again", n.Take(3).All(f => OnTop(f) && Before(box, f.Handle)) && GetAncestor(WindowFromPoint(Middle(box)), 2) == box);
-                        Key(Keys.Escape);
+                        SendMessage(box, 0x111, (IntPtr)7, IntPtr.Zero); // 아니요. 진짜 윈도우에서는 예/아니요 상자가 Esc 로 닫히지 않는다
                     };
                     once.Start();
                     n[0].AskDelete(list, true);
@@ -162,6 +172,7 @@ static partial class WindowCheck
                         press();
                         Check("settings open: the notes do not cover it", n.Take(3).All(f => up(f) && Above(form, f)));
                         press();
+                        Check("  unpinned: windows agrees", Unlike(n) == "" && ReallyOnTop(form.Handle), Unlike(n));
                         Check("  nor when unpinned", n.Take(3).All(f => !OnTop(f) && Above(form, f)));
                         press();
                         // 브라우저를 열지 못했을 때. 이때는 설정 창이 고정한 메모 뒤로 내려가 있다
@@ -176,6 +187,10 @@ static partial class WindowCheck
                                 told++;
                                 var box = FindWindow("#32770", "쪽핀");
                                 Check("no browser: the box is before the pinned notes", box != IntPtr.Zero && n.Take(3).All(f => up(f) && Before(box, f.Handle)));
+                                Check("  windows agrees", Unlike(n) == "", Unlike(n));
+                                // Wine 은 주인 창이 항상 위면 딸린 창을 내리지 않는다. 진짜 윈도우에서만 견준다
+                                if (Wine) Console.WriteLine("NOTE Wine: not checked that settings went down for the browser");
+                                else Check("  settings went down for the browser", !ReallyOnTop(form.Handle));
                                 Check("  and can be clicked", box != IntPtr.Zero && GetAncestor(WindowFromPoint(Middle(box)), 2) == box);
                                 Key(Keys.Escape);
                             };
@@ -184,6 +199,7 @@ static partial class WindowCheck
                         }
                         Pump(200);
                         Check("  closed: settings are before the notes again", told == 1 && FindWindow("#32770", "쪽핀") == IntPtr.Zero && OnTop(form) && n.Take(3).All(f => Above(form, f)));
+                        Check("  closed: windows agrees", Unlike(n) == "", Unlike(n));
                         n[0].Bounds = place;
                         form.DialogResult = DialogResult.Cancel;
                     };

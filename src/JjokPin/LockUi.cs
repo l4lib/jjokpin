@@ -186,6 +186,7 @@ namespace JjokPin
         }
 
         [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, int flags);
 
         /// <summary>화면에서 앞에 있는 창부터.</summary>
@@ -196,10 +197,11 @@ namespace JjokPin
             return forms.OrderBy(f => f.IsHandleCreated && order.TryGetValue(f.Handle, out var at) ? at : int.MaxValue).ToList();
         }
 
-        /// <summary>항상 위에 두거나 푼다. 윈폼의 TopMost 는 늘 그 창을 활성화해서, 쓰던 창에서 키보드를 가져온다(숨긴 창으로도 간다). 그래서 메모에는 쓰지 않는다.</summary>
-        public static void OnTop(Form form, bool on, bool activate) => SetWindowPos(form.Handle, (IntPtr)(on ? -1 : -2), 0, 0, 0, 0, activate ? 3 : 0x13);
+        /// <summary>항상 위에 두거나 푼다. 윈폼의 TopMost 는 늘 그 창을 활성화해서, 쓰던 창에서 키보드를 가져온다(숨긴 창으로도 간다). 그래서 메모에는 쓰지 않는다.
+        /// 윈도우는 고정을 풀 때 주인 창과 딸린 창까지 함께 푼다(메모와 그 위에 뜬 설정 창). NOOWNERZORDER 를 붙이면 이 창만 바뀐다.</summary>
+        public static void OnTop(Form form, bool on, bool activate) => SetWindowPos(form.Handle, (IntPtr)(on ? -1 : -2), 0, 0, 0, 0, activate ? 0x203 : 0x213);
 
-        public static bool OnTop(Form form) => form is NoteForm note ? note.Note.Meta.TopMost : form.TopMost;
+        public static bool OnTop(Form form) => form is NoteForm note ? note.Note.Meta.TopMost : (GetWindowLong(form.Handle, -20) & 8) != 0; // WS_EX_TOPMOST
 
         /// <summary>첫 창을 맨 앞에(고정하지 않은 창이면 고정한 창 바로 뒤에) 두고 나머지를 그 뒤에 차례로 놓는다. 크기, 자리, 활성 창은 바꾸지 않는다.</summary>
         public static void Stack(IEnumerable<Form> frontToBack)

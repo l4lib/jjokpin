@@ -27,6 +27,8 @@ static partial class WindowCheck
 
     static void Click(Point at, bool right = false)
     {
+        GetWindowThreadProcessId(WindowFromPoint(at), out var process);
+        if (process != System.Diagnostics.Process.GetCurrentProcess().Id) { Check("the place to click is ours", false, at.ToString()); return; }
         Cursor.Position = at;
         Pump(120);
         mouse_event(right ? 8 : 2, 0, 0, 0, IntPtr.Zero);
@@ -40,9 +42,11 @@ static partial class WindowCheck
     static void Type(string text) { foreach (var c in text) { keybd_event((byte)char.ToUpperInvariant(c), 0, 0, IntPtr.Zero); keybd_event((byte)char.ToUpperInvariant(c), 0, 2, IntPtr.Zero); Pump(15); } }
 
     // 암호나 제목을 묻는 창이 뜨면 대신 답한다. 그 창은 닫힐 때까지 Pump 안에서 돌아오지 않는다
+    static int stucks;
     static int Asked(Action<PromptForm> answer, Action act)
     {
         var count = 0;
+        var stuck = 0;
         var busy = false;
         using (var wait = new System.Windows.Forms.Timer { Interval = 80 })
         {
@@ -55,6 +59,14 @@ static partial class WindowCheck
                 Pump(150);
                 answer(prompt);
                 Pump(100);
+                // 답이 창에 닿지 않으면 끝없이 되풀이된다. 세 번째에는 적고, 화면을 찍고, 닫는다
+                if (prompt.Visible && ++stuck == 3)
+                {
+                    Check("the answer reached the window", false, "'" + prompt.Text + "', says '" + Field<Label>(prompt, "error").Text + "'");
+                    Screenshot("stuck-" + ++stucks);
+                    prompt.DialogResult = DialogResult.Cancel;
+                    stuck = 0;
+                }
                 busy = false;
             };
             wait.Start();
@@ -62,6 +74,18 @@ static partial class WindowCheck
             Pump(900); // 입력이 멈춘 뒤 0.25초에 다시 꾸미는 것까지 지나간다
         }
         return count;
+    }
+
+    // 화면 전체. out 폴더가 있을 때만(러너)
+    static void Screenshot(string name)
+    {
+        if (!Directory.Exists("out")) return;
+        var area = Screen.PrimaryScreen.Bounds;
+        using (var shot = new Bitmap(area.Width, area.Height))
+        {
+            using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+            shot.Save(Path.Combine("out", name + ".png"));
+        }
     }
 
     static void Enter(PromptForm prompt) { Type(Password); Key(Keys.Enter); }
@@ -72,6 +96,7 @@ static partial class WindowCheck
     {
         Click(Middle(Field<Control>(form, "more")));
         ToolStrip menu = Field<ContextMenuStrip>(form, "menu");
+        if (!menu.Visible) { Check("the note menu opened", false, form.Text); return; }
         foreach (var text in new[] { name, sub }.Where(t => t != null))
         {
             var item = menu.Items.Cast<ToolStripItem>().Single(i => i.Available && i.Text.StartsWith(text));

@@ -170,10 +170,12 @@ static partial class WindowCheck
                 open();
                 settings.AppLockTold = true;
 
-                // 메모별로 잠근 것
-                Asked(Enter, () => Menu(forms[1], "이 메모 잠그기"));
-                Asked(Enter, () => Menu(forms[2], "이 메모 잠그기"));
-                Asked(Enter, () => { forms[1].BringUp(); forms[1].BringToFront(); Pump(100); Click(Middle(Field<Control>(forms[1], "locked"))); });
+                Console.WriteLine("NOTE opened again [front: " + Front() + "]" + Order());
+
+                // 메모별로 잠근 것. 다른 프로그램이 메모를 덮고 있을 수 있으므로 앞으로 꺼내고 누른다
+                foreach (var f in new[] { forms[1], forms[2] })
+                    Check("a note locked by its menu", Asked(Enter, () => { f.BringUp(); f.BringToFront(); Pump(100); Menu(f, "이 메모 잠그기"); }) == 1 && f.Note.Sealed);
+                Asked(Enter, () => { forms[1].BringUp(); forms[1].BringToFront(); Pump(100); var cover = Field<Control>(forms[1], "locked"); if (cover.Visible) Click(Middle(cover)); });
                 Check("one of two is open", !forms[1].Note.Sealed && forms[2].Note.Sealed);
                 lockApp();
                 open();
@@ -199,7 +201,7 @@ static partial class WindowCheck
                 Func<string, bool> box = text => { var h = FindWindow("#32770", "쪽핀"); if (h == IntPtr.Zero) return false; var t = new StringBuilder(500); GetDlgItemText(h, 0xFFFF, t, 500); return t.ToString().Contains(text); };
                 during("the list", () => Call(app, "OpenList"), () => Open().Contains("노트 목록"));
                 during("a row menu in the list", () => { Call(app, "OpenList"); Pump(200); Key(Keys.Tab); Key(Keys.Apps); }, () => Open().Contains("노트 목록"));
-                during("a note menu", () => { Click(Middle(Field<Control>(forms[0], "more"))); }, () => Field<ContextMenuStrip>(forms[0], "menu").Visible);
+                during("a note menu", () => { forms[0].BringUp(); forms[0].BringToFront(); Pump(100); Click(Middle(Field<Control>(forms[0], "more"))); }, () => Field<ContextMenuStrip>(forms[0], "menu").Visible);
                 during("settings", () => Call(app, "OpenSettings", SettingsTab.General), () => Open().Contains("쪽핀 설정"));
                 during("the password window over settings", () => forms[0].BeginInvoke((Action)(() => { forms[0].BeginInvoke((Action)(() => Call(app, "ChangePassword", Application.OpenForms.OfType<SettingsForm>().First()))); Call(app, "OpenSettings", SettingsTab.Lock); })), () => Open().Contains("암호 바꾸기"));
                 during("a title window", () => app.AskTitle(forms[0]), () => Open().Contains("제목 바꾸기"));
