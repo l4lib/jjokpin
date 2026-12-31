@@ -6,7 +6,7 @@ $bad = 0
 $rows = @()
 foreach ($part in $Parts) {
     $log = "out/$part.txt"
-    $list = if ($part -in 'shots', 'small') { $part, 'out/screens' } else { , $part }
+    $list = if ($part -in 'shots', 'small', 'space') { $part, 'out/screens' } else { , $part }
     $run = Start-Process $exe -ArgumentList $list -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "out/$part-error.txt"
     $null = $run.Handle # 이것을 읽어 두어야 끝난 뒤 ExitCode 가 남는다
     if ($run.WaitForExit(240000)) {
