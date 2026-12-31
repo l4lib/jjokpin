@@ -14,6 +14,17 @@ public sealed class NoteStoreTests : IDisposable
     public void Dispose() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
     [Fact]
+    public void Opacity_stepsThroughTheMenuValues_andStopsAtBothEnds()
+    {
+        var o = 1.0;
+        Assert.Equal(1.0, NoteMeta.StepOpacity(o, 1));
+        foreach (var expected in new[] { 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.4 }) Assert.Equal(expected, o = NoteMeta.StepOpacity(o, -1));
+        foreach (var expected in new[] { 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.0 }) Assert.Equal(expected, o = NoteMeta.StepOpacity(o, 1));
+        Assert.Equal(0.8, NoteMeta.StepOpacity(0.75, 1)); // 파일에 손으로 적은 값은 가까운 메뉴 값으로
+        Assert.Equal(0.7, NoteMeta.StepOpacity(0.75, -1));
+    }
+
+    [Fact]
     public void SaveAndLoad_keepsKoreanTextAndLook()
     {
         var note = Store().Create(Now);

@@ -25,6 +25,8 @@ namespace JjokPin.Core
         Veil = 512,
         /// <summary>지금 보이지 않게 한 기호. Parse 는 넣지 않고 Hide 가 넣는다.</summary>
         Hidden = 1024,
+        /// <summary>글자 대신 네모를 그릴 자리: 체크 칸과 그 앞의 목록 기호(-, *, +). 번호는 그대로 보이므로 없다.</summary>
+        Check = 2048,
     }
 
     /// <summary>같은 꾸밈이 이어지는 글자 구간. 꾸밈이 없는 구간은 만들지 않는다.</summary>
@@ -121,7 +123,8 @@ namespace JjokPin.Core
                     var box = BoxRe.Match(line.Substring(start));
                     if (box.Success)
                     {
-                        Mark(styles, at + start, box.Length, MdStyle.Box | MdStyle.Bold);
+                        Mark(styles, at + start, box.Length, MdStyle.Box | MdStyle.Bold | MdStyle.Check);
+                        if (l.Groups[2].Length == 1) Mark(styles, at + start - l.Length, l.Length, MdStyle.Check);
                         var rest = start + box.Length;
                         if (box.Groups[1].Value != " ") Mark(styles, at + rest, line.Length - rest, MdStyle.Done);
                         start = rest;
@@ -544,6 +547,13 @@ namespace JjokPin.Core
         /// <summary>index 위치의 글자가 체크 칸([ ] 또는 [x])이면 그 칸이 시작하는 위치, 아니면 -1.</summary>
         public static int CheckboxAt(string text, int index)
         {
+            var start = CheckboxOn(text, index);
+            return start >= 0 && index >= start && index < start + 3 ? start : -1;
+        }
+
+        /// <summary>index 가 있는 줄이 할 일이면 그 체크 칸이 시작하는 위치, 아니면 -1.</summary>
+        public static int CheckboxOn(string text, int index)
+        {
             if (index < 0 || index > text.Length) return -1;
             var lineStart = index == 0 ? 0 : text.LastIndexOf('\n', index - 1) + 1;
             var lineEnd = text.IndexOf('\n', lineStart);
@@ -554,9 +564,29 @@ namespace JjokPin.Core
             var l = ListRe.Match(line.Substring(q));
             if (!l.Success) return -1;
             var box = BoxRe.Match(line.Substring(q + l.Length));
-            if (!box.Success) return -1;
-            var start = lineStart + q + l.Length;
-            return index >= start && index < start + box.Length ? start : -1;
+            return box.Success ? lineStart + q + l.Length : -1;
+        }
+
+        /// <summary>줄 맨 앞에 [] 나 [ ] 를 치고 막 띄어 썼으면 "- [ ] " 로 바꾸는 일. 아니거나 코드 블록 안이면 null.</summary>
+        /// <param name="caret">방금 친 빈칸 바로 뒤.</param>
+        public static MdEdit NewCheckbox(string text, int caret)
+        {
+            if (caret < 3 || caret > text.Length) return null;
+            var lineStart = text.LastIndexOf('\n', caret - 1) + 1;
+            var typed = text.Substring(lineStart, caret - lineStart);
+            if (typed != "[] " && typed != "[ ] " || InFenceAt(text, lineStart)) return null;
+            // 꼭 바뀌는 곳만 바꾼다
+            return typed.Length == 3
+                ? new MdEdit { Start = lineStart, Length = 1, Text = "- [ ", SelectStart = lineStart + 6 }
+                : new MdEdit { Start = lineStart, Length = 0, Text = "- ", SelectStart = lineStart + 6 };
+        }
+
+        /// <summary>되돌리기가 체크 칸 안의 글자를 골라 놓았으면 커서를 둘 자리(칸 뒤), 아니면 -1. 골라진 채로 치면 칸이 깨진다.</summary>
+        public static int AfterUndo(string text, int start, int length)
+        {
+            if (length != 1 || start >= text.Length) return -1;
+            var box = CheckboxOn(text, start);
+            return box < 0 || box != start - 1 ? -1 : box + (box + 3 < text.Length && text[box + 3] == ' ' ? 4 : 3);
         }
 
         /// <summary>boxStart 에서 시작하는 체크 칸을 뒤집은 글을 돌려준다([ ] ↔ [x]).</summary>
