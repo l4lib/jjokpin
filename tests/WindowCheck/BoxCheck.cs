@@ -374,12 +374,42 @@ static partial class WindowCheck
             Check("two thirds of a notch: nothing yet", form.Opacity == 1, form.Opacity.ToString());
             Hold(Keys.ShiftKey, () => wheel(-40));
             Check("a whole notch in small steps: one step", form.Opacity == 0.9, form.Opacity.ToString());
+            Hold(Keys.ShiftKey, () => wheel(-240));
+            Check("two notches at once: two steps", form.Opacity == 0.7, form.Opacity.ToString());
+            Hold(Keys.ShiftKey, () => wheel(240));
+            Check("and two back", form.Opacity == 0.9, form.Opacity.ToString());
             var size0 = form.Note.Meta.FontSize;
             Hold(Keys.ControlKey, () => wheel(120));
             Check("Ctrl+wheel: letters only", form.Note.Meta.FontSize > size0 && form.Opacity == 0.9, form.Note.Meta.FontSize + " " + form.Opacity);
             Hold(Keys.ControlKey, () => Hold(Keys.ShiftKey, () => wheel(-120)));
             Check("Ctrl+Shift+wheel: letters too", form.Note.Meta.FontSize == size0 && form.Opacity == 0.9, form.Note.Meta.FontSize + " " + form.Opacity);
             Clean("see-through", box, to);
+
+            // 뒤에 흑백 창을 두고 40, 70, 100% 를 화면 그대로 찍는다. 종이의 색이 뒤와 섞인 만큼이 투명도다
+            put(Text);
+            using (var behind = new Form { Text = "behind", FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, BackColor = Color.White, Bounds = Rectangle.Inflate(form.Bounds, 30, 30) })
+            {
+                behind.Controls.Add(new Panel { BackColor = Color.Black, Dock = DockStyle.Left, Width = behind.Width / 2 });
+                behind.Show();
+                form.SetTopMost(true); // 고정해 두어야 뒤 창이 앞을 가리지 않는다
+                form.BringUp();
+                Pump(200);
+                foreach (var to100 in new[] { 40, 70, 100 })
+                {
+                    Cursor.Position = box.PointToScreen(new Point(150, 100));
+                    Hold(Keys.ShiftKey, () => { for (var i = 0; i < 9 && Math.Round(form.Opacity * 100) != to100; i++) wheel(form.Opacity * 100 > to100 ? -120 : 120); });
+                    Pump(400);
+                    var y = box.PointToScreen(new Point(0, box.Height - 12)).Y - behind.Top;
+                    using (var seen = Seen(behind))
+                    {
+                        if (to != null) seen.Save(Path.Combine(to, "opacity-" + to100 + ".png"));
+                        int dark = seen.GetPixel(behind.Width / 2 - 20, y).G, bright = seen.GetPixel(behind.Width / 2 + 20, y).G;
+                        var behindShows = 100 - (int)Math.Round((bright - dark) / 2.55);
+                        if (Wine && bright == dark) Console.WriteLine("SKIP " + to100 + "% on the screen: Wine does not blend windows here");
+                        else Check(to100 + "% on the screen", Math.Round(form.Opacity * 100) == to100 && Math.Abs(behindShows - to100) <= 2, "opacity " + form.Opacity + ", measured " + behindShows + "% (" + dark + ", " + bright + ")");
+                    }
+                }
+            }
         }
         Directory.Delete(dir, true);
     }

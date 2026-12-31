@@ -448,9 +448,9 @@ namespace JjokPin
             ((HandledMouseEventArgs)e).Handled = true;
             if (Math.Sign(turned) != Math.Sign(e.Delta)) turned = 0;
             turned += e.Delta;
-            if (Math.Abs(turned) < 120) return;
-            var by = Math.Sign(turned);
-            turned = 0;
+            var by = turned / 120; // 빨리 굴리면 여러 칸이 한 번에 온다
+            if (by == 0) return;
+            turned -= by * 120;
             SetOpacity(NoteMeta.StepOpacity(Note.Meta.Opacity, by));
             zooming.Stop();
             fading.Stop();

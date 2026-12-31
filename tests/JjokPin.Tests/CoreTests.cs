@@ -22,6 +22,8 @@ public sealed class NoteStoreTests : IDisposable
         foreach (var expected in new[] { 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.0 }) Assert.Equal(expected, o = NoteMeta.StepOpacity(o, 1));
         Assert.Equal(0.8, NoteMeta.StepOpacity(0.75, 1)); // 파일에 손으로 적은 값은 가까운 메뉴 값으로
         Assert.Equal(0.7, NoteMeta.StepOpacity(0.75, -1));
+        Assert.Equal(0.6, NoteMeta.StepOpacity(0.4, 2)); // 휠이 여러 칸을 한 번에 보낼 때
+        Assert.Equal(0.4, NoteMeta.StepOpacity(0.5, -3));
     }
 
     [Fact]
