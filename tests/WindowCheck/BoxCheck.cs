@@ -102,8 +102,9 @@ static partial class WindowCheck
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     // 쪽핀이 손대지 않은 윈도우 글 상자는 같은 글을 잘랐을 때 클립보드에 무엇을 두는지 적는다. 다르면 쪽핀 탓, 같으면 윈도우의 동작이다
-    static void CutProbe(string name, string text, Point range)
+    static Tuple<string, string> CutProbe(string name, string text, Point range)
     {
+        Tuple<string, string> last = null; // 자른 뒤 클립보드의 글, 남은 글
         using (var form = new Form { Text = "bare", StartPosition = FormStartPosition.Manual, Location = new Point(500, 60) })
         using (var bare = new RichTextBox { Dock = DockStyle.Fill })
         {
@@ -118,9 +119,11 @@ static partial class WindowCheck
                 bare.Select(range.X, range.Y);
                 Pump(30);
                 if (cut) bare.Cut(); else bare.Copy();
-                Console.WriteLine("INFO " + name + (cut ? ", cut: " : ", copied: ") + Codes(Clipboard.GetText()) + ", selected text " + (cut ? "" : Codes(bare.SelectedText)) + ", left " + Codes(bare.Text));
+                last = Tuple.Create(Clipboard.GetText().Replace("\r\n", "\n"), bare.Text);
+                Console.WriteLine("INFO " + name + (cut ? ", cut: " : ", copied: ") + Codes(last.Item1) + ", selected text " + (cut ? "" : Codes(bare.SelectedText)) + ", left " + Codes(bare.Text));
             }
         }
+        return last;
     }
 
     static void Hold(Keys key, Action act)
@@ -372,13 +375,16 @@ static partial class WindowCheck
             Console.WriteLine("INFO 300 boxes: one change takes " + watchTap.ElapsedMilliseconds / 6 + " ms");
             Clean("300 boxes, changed six times", box, to);
 
-            // 자르기: 자른 글이 그대로 클립보드에 있고, 그 자리에 붙이면 처음 글이 된다
+            // 자르기: 잃는 글 없이 자른 글은 클립보드에, 나머지는 메모에 있고, 그 자리에 붙이면 처음 글이 된다.
+            // 줄 바꿈으로 시작해 줄 바꿈으로 끝나게 고르면 윈도우의 글 상자는 끝 줄 바꿈을 자르지 않고 남긴다. 그래서 꾸미지 않은 글 상자와 같은지 본다
+            Tuple<string, string> firstCut = null;
             foreach (var range in new[] { new Point(3, 14), new Point(4, 13), new Point(4, 12), new Point(0, Text.Length) })
             {
                 var part = Text.Substring(range.X, range.Y);
                 var name = "cut " + range.X + "+" + range.Y;
                 put(Text);
-                CutProbe(name + ", a bare RichTextBox", Text, range);
+                var bareCut = CutProbe(name + ", a bare RichTextBox", Text, range);
+                firstCut = firstCut ?? bareCut;
                 form.BringUp();
                 box.Focus();
                 Clipboard.SetText("before");
@@ -393,7 +399,8 @@ static partial class WindowCheck
                 var left = box.Text;
                 Pump(300);
                 var later = Wine ? clip : Clipboard.GetText(); // Wine 의 글 상자는(쪽핀 것이 아니어도) 클립보드의 글을 한 번만 내준다
-                Check(name + ": the letters are gone and on the clipboard", left == Text.Remove(range.X, range.Y) && clip.Replace("\r\n", "\n") == part,
+                Check(name + ": the letters are gone and on the clipboard", left == bareCut.Item2 && clip.Replace("\r\n", "\n") == bareCut.Item1
+                    && bareCut.Item1.Trim('\n') == part.Trim('\n') && left.Insert(range.X, clip.Replace("\r\n", "\n")) == Text,
                     "clipboard " + Codes(clip) + (later == clip ? "" : ", later " + Codes(later)) + ", changed " + (GetClipboardSequenceNumber() - number) + " times, selected " + picked + ", text " + Codes(left));
                 put(Text);
                 box.Select(range.X, range.Y);
@@ -406,7 +413,7 @@ static partial class WindowCheck
             put(Text);
             box.Select(3, 14);
             Hold(Keys.ControlKey, () => Press((byte)'X', false));
-            Check("cut and undo: cut", box.Text == Text.Remove(3, 14), Codes(box.Text));
+            Check("cut and undo: cut", box.Text == firstCut.Item2 && box.Text != Text, Codes(box.Text));
             Hold(Keys.ControlKey, () => Press((byte)'Z', false));
             Pump(400);
             box.Select(0, 0);
