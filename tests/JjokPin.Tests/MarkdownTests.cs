@@ -198,7 +198,59 @@ public sealed class MarkdownTests
     public void Checkbox_marksBox_andStrikesDoneText()
     {
         var text = "t\n- [ ] 할 일\n- [x] 끝난 일";
-        Assert.Equal(new[] { "- :Bold, Marker", "[ ]:Bold, Box", "- :Bold, Marker", "[x]:Bold, Box", " 끝난 일:Done" }, Look(text));
+        Assert.Equal(new[] { "- :Bold, Marker, Check", "[ ]:Bold, Box, Check", "- :Bold, Marker, Check", "[x]:Bold, Box, Check", " 끝난 일:Done" }, Look(text));
+    }
+
+    [Fact]
+    public void NumberedCheckbox_keepsItsNumber()
+    {
+        Assert.Equal(new[] { "1. :Bold, Marker", "[ ]:Bold, Box, Check" }, Look("t\n1. [ ] 할 일"));
+    }
+
+    [Theory]
+    [InlineData("[] ", 3, "- [ ] ", 6)]
+    [InlineData("[ ] ", 4, "- [ ] ", 6)]
+    [InlineData("가\n[] 우유\n나", 5, "가\n- [ ] 우유\n나", 8)] // 이미 있던 글 앞에
+    [InlineData("가\n[ ] ", 6, "가\n- [ ] ", 8)]
+    [InlineData("```\n가\n```\n[] ", 13, "```\n가\n```\n- [ ] ", 16)] // 코드 블록이 끝난 뒤
+    public void TypedBrackets_becomeACheckbox(string text, int caret, string expected, int after)
+    {
+        var edit = Markdown.NewCheckbox(text, caret);
+        Assert.Equal(expected, text.Remove(edit.Start, edit.Length).Insert(edit.Start, edit.Text));
+        Assert.Equal(after, edit.SelectStart);
+        Assert.Equal(0, edit.SelectLength);
+        Assert.NotEqual(-1, Markdown.CheckboxOn(expected, after));
+    }
+
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("[]", 2)]
+    [InlineData("[ ", 2)]
+    [InlineData("a[] ", 4)]
+    [InlineData(" [] ", 4)]
+    [InlineData("- [] ", 5)]
+    [InlineData("- [ ] ", 6)]
+    [InlineData("[x] ", 4)]
+    [InlineData("[]  ", 4)] // 되돌린 뒤 한 번 더 띄어 써도 그대로 둔다
+    [InlineData("[] 우유 ", 6)]
+    [InlineData("```\n[] ", 7)] // 코드 블록 안
+    [InlineData("[] ", 9)]
+    public void OtherText_isLeftAlone(string text, int caret)
+    {
+        Assert.Null(Markdown.NewCheckbox(text, caret));
+    }
+
+    [Theory]
+    [InlineData("- [x] 가", 3, 1, 6)]
+    [InlineData("- [ ]", 3, 1, 5)]
+    [InlineData("- [x] 가", 2, 1, -1)] // [ 를 고른 것
+    [InlineData("- [x] 가", 6, 1, -1)]
+    [InlineData("- [x] 가", 3, 0, -1)]
+    [InlineData("[x] 가", 1, 1, -1)]
+    [InlineData("가", 1, 1, -1)]
+    public void Undo_doesNotLeaveTheMarkSelected(string text, int start, int length, int caret)
+    {
+        Assert.Equal(caret, Markdown.AfterUndo(text, start, length));
     }
 
     [Fact]
@@ -212,7 +264,7 @@ public sealed class MarkdownTests
     {
         var text = "t\r\n**a**\r\n- [x] b";
         Assert.Contains("a:Bold", Look(text));
-        Assert.Contains("[x]:Bold, Box", Look(text));
+        Assert.Contains("[x]:Bold, Box, Check", Look(text));
     }
 
     [Fact]

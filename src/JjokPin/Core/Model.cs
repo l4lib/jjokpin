@@ -55,6 +55,14 @@ namespace JjokPin.Core
             return (size - normal) * (next - normal) < 0 ? normal : next;
         }
 
+        /// <summary>투명도를 메뉴에 있는 값(40, 50 … 100%)으로 한 칸 옮긴다. 양끝에서 멈춘다.</summary>
+        public static double StepOpacity(double now, int by)
+        {
+            var percent = (int)System.Math.Round(now * 100);
+            var next = by > 0 ? percent / 10 * 10 + 10 : (percent + 9) / 10 * 10 - 10;
+            return System.Math.Max((int)(MinOpacity * 100), System.Math.Min(100, next)) / 100.0;
+        }
+
         /// <summary>기본 크기에 견준 글자 크기(%).</summary>
         public static int Zoom(float size, float normal) => (int)System.Math.Round(size * 100.0 / normal);
 

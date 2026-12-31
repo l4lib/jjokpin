@@ -11,8 +11,9 @@ namespace JjokPin
     /// 메모 글 상자: 마크다운이 없는 첫 줄은 굵고 크게, 스크롤 막대는 필요할 때만. 붙여넣기는 글자만.
     /// 마크다운(굵게·제목·목록·체크 칸 등)은 글자를 그대로 둔 채 입력하는 자리에서 바로 꾸며 보여 준다.
     /// 기호는 커서가 있는 줄에서만 흐리게 보이고 다른 줄에서는 숨는다. 숨겨도 글자는 그대로라 저장, 복사, 검색은 달라지지 않는다.
+    /// 체크 칸(- [ ])은 글자를 바탕색으로 칠해 자리만 두고 그 위에 네모를 그린다(EditorBoxes.cs).
     /// </summary>
-    sealed class NoteEditor : RichTextBox
+    sealed partial class NoteEditor : RichTextBox
     {
         Font bodyFont, titleFont;
         readonly Composition composition;
@@ -101,6 +102,11 @@ namespace JjokPin
             void GetText(); void SetText(); void GetChar(); void SetChar(); void Duplicate(); void GetFormattedText(); void SetFormattedText();
             void GetStart(); void SetStart(); void GetEnd(); void SetEnd();
             ITextFont GetFont();
+            void SetFont(); void GetPara(); void SetPara(); void GetStoryLength(); void GetStoryType(); void Collapse(); void Expand(); void GetIndex(); void SetIndex();
+            void SetRange(); void InRange(); void InStory(); void IsEqual(); void Select(); void StartOf(); void EndOf(); void Move(); void MoveStart(); void MoveEnd();
+            void MoveWhile(); void MoveStartWhile(); void MoveEndWhile(); void MoveUntil(); void MoveStartUntil(); void MoveEndUntil(); void FindText(); void FindTextStart(); void FindTextEnd();
+            void Delete(); void Cut(); void Copy(); void Paste(); void CanPaste(); void CanEdit(); void ChangeCase();
+            [PreserveSig] int GetPoint(int type, out int x, out int y);
         }
 
         [ComImport, Guid("8CC497C3-A1DF-11CE-8098-00AA0047BE5D"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
@@ -108,7 +114,7 @@ namespace JjokPin
         {
             void GetDuplicate(); void SetDuplicate(); void CanChange(); void IsEqual(); void Reset(); void GetStyle(); void SetStyle();
             void GetAllCaps(); void SetAllCaps(); void GetAnimation(); void SetAnimation(); void GetBackColor(); void SetBackColor();
-            void GetBold(); void SetBold(); void GetEmboss(); void SetEmboss(); void GetForeColor(); void SetForeColor(); void GetHidden();
+            void GetBold(); void SetBold(); void GetEmboss(); void SetEmboss(); void GetForeColor(); void SetForeColor(int value); void GetHidden();
             void SetHidden(int value);
         }
 
@@ -241,8 +247,10 @@ namespace JjokPin
             base.OnTextChanged(e);
             if (TextLength == 0) { if (titleFont != null && !composition.Active) Try(() => Quietly(() => SelectionFont = titleFont)); lines = 0; styledText = null; openFrom = openTo = -1; /* 지운 비밀 글을 들고 있지 않는다 */ return; }
             // 줄 수가 바뀔 때만 다시 꾸민다(한글 조합 중에 선택을 건드리면 입력이 끊긴다)
-            if (IsHandleCreated && Text.Count(c => c == '\n') != lines) BeginInvoke((Action)Restyle);
+            var text = Text;
+            if (IsHandleCreated && (text.Count(c => c == '\n') != lines || Broke())) BeginInvoke((Action)Restyle);
             else if (IsHandleCreated) { settle.Stop(); settle.Start(); }
+            if (spaced && !composition.Active && Selected().Min == Selected().Max && Markdown.NewCheckbox(text, Selected().Min) != null) BeginInvoke((Action)MakeCheckbox);
         }
 
         void Touched() { head = Math.Min(head, caretHead); tail = Math.Min(tail, caretTail); }
@@ -310,11 +318,12 @@ namespace JjokPin
         bool StopPaint()
         {
             if (!Visible) return false;
-            SendMessage(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero);
+            if (stopped++ == 0) SendMessage(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero);
             return true;
         }
 
-        void StartPaint() => SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+        void StartPaint() { if (--stopped == 0) SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero); }
+        int stopped; // 겹쳐 부르면 맨 바깥에서만 켠다
 
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int how);
 
@@ -378,8 +387,8 @@ namespace JjokPin
         // 고른 자리(which)의 기호를 숨기거나 보인다. 선택을 건드리지 않아 고르던 방향과 위아래 화살표의 칸이 그대로다
         void Veil(Func<MdRun, bool> which, bool scroll = false)
         {
-            if (VeilOff) return;
-            var marks = styledRuns.Where(r => (r.Style & MdStyle.Veil) != 0 && which(r)).ToList();
+            var see = (VeilOff ? 0 : MdStyle.Veil) | (bare ? MdStyle.Check : 0);
+            var marks = styledRuns.Where(r => (r.Style & see) != 0 && which(r)).ToList();
             if (marks.Count == 0) return;
             var at = Point.Empty;
             SendMessage(Handle, 0x4DD, IntPtr.Zero, ref at); // EM_GETSCROLLPOS
@@ -390,7 +399,11 @@ namespace JjokPin
                 {
                     var document = Document();
                     if (document == null) { ShowMarks(); return; }
-                    try { foreach (var r in marks) SetHidden(document, r.Start, r.Start + r.Length, Hides(r)); }
+                    try
+                    {
+                        foreach (var r in marks)
+                            if ((r.Style & MdStyle.Check) != 0) SetInk(document, r.Start, r.Start + r.Length, BackColor); else SetHidden(document, r.Start, r.Start + r.Length, Hides(r));
+                    }
                     finally { Marshal.ReleaseComObject(document); }
                 });
             }
@@ -433,8 +446,10 @@ namespace JjokPin
         void Reveal()
         {
             var at = Selected();
-            if (!Veiled || at.Min == at.Max) return;
+            if (styledText == null || !IsHandleCreated || at.Min == at.Max) return;
             loose = true;
+            Bare(at.Min, at.Max);
+            if (VeilOff) return;
             var f = new CharFormat2 { dwMask = CfmHidden, szFaceName = "" };
             f.cbSize = Marshal.SizeOf(typeof(CharFormat2));
             Quietly(() => SendMessage(Handle, 0x444, (IntPtr)1, ref f)); // SCF_SELECTION
@@ -443,9 +458,10 @@ namespace JjokPin
         // 글을 바꾸기 직전
         void Ready()
         {
-            if (styling || ReadOnly || !Veiled || composition.Active) return;
+            if (styling || ReadOnly || composition.Active) return;
             Follow(false); // 누른 뒤 잠깐 기다리던 줄이면 바로 보인다
             Reveal();
+            Ink();
         }
 
         // 글을 바꾸는 신호: 글자, 지우기, 줄바꿈, 한글 조합, 잘라내기·붙여넣기·지우기, 바꿔 넣기. SelectedText 는 거기서 직접 부른다
@@ -467,22 +483,8 @@ namespace JjokPin
         // ── 글 꾸미기 단축키 ──
 
         /// <summary>고른 글에 기호를 씌우거나 벗긴다. 조합하던 한글은 먼저 끝내서 글에 넣는다.</summary>
-        void Format(MdStyle style, int tries = 0)
+        void Format(MdStyle style) => Composed(() =>
         {
-            if (IsDisposed || !IsHandleCreated || ReadOnly || Closed) return;
-            if (composition.Active)
-            {
-                var context = ImmGetContext(Handle);
-                if (context != IntPtr.Zero)
-                    try { ImmNotifyIME(context, 0x15, 1, 0); } // NI_COMPOSITIONSTR, CPS_COMPLETE
-                    finally { ImmReleaseContext(Handle, context); }
-                if (composition.Active)
-                {
-                    // 끝났다는 신호가 뒤에 오는 입력기도 있다. 끝내지 못하면 글을 건드리지 않는다
-                    if (tries < 5) BeginInvoke((Action)(() => Format(style, tries + 1)));
-                    return;
-                }
-            }
             var text = Text;
             var start = Math.Min(SelectionStart, text.Length);
             var edit = Markdown.Toggle(text, start, Math.Min(SelectionLength, text.Length - start), style);
@@ -494,6 +496,26 @@ namespace JjokPin
             }
             Select(edit.SelectStart, edit.SelectLength);
             Restyle(); // 고른 채로 두므로 기다리지 않고 바로 보여 준다
+        });
+
+        // 조합하던 한글을 먼저 끝내고 글을 고친다
+        void Composed(Action edit, int tries = 0)
+        {
+            if (IsDisposed || !IsHandleCreated || ReadOnly || Closed) return;
+            if (composition.Active)
+            {
+                var context = ImmGetContext(Handle);
+                if (context != IntPtr.Zero)
+                    try { ImmNotifyIME(context, 0x15, 1, 0); } // NI_COMPOSITIONSTR, CPS_COMPLETE
+                    finally { ImmReleaseContext(Handle, context); }
+                if (composition.Active)
+                {
+                    // 끝났다는 신호가 뒤에 오는 입력기도 있다. 끝내지 못하면 글을 건드리지 않는다
+                    if (tries < 5) BeginInvoke((Action)(() => Composed(edit, tries + 1)));
+                    return;
+                }
+            }
+            edit();
         }
 
         // 꾸밈은 덤이다. 실패해도 오류 창으로 입력을 끊지 않고, 글과 되돌리기는 그대로 둔다
@@ -530,6 +552,7 @@ namespace JjokPin
             if (needed) Quietly(() => Restyle(text, runs, from, to));
             styledText = text;
             styledRuns = runs;
+            FindBoxes();
             head = tail = int.MaxValue;
             pending = loose = all = false;
             // 기호를 보이던 줄이 글을 고친 뒤 어디로 갔는지 찾아, 그 줄과 커서가 있는 줄만 맞춘다
@@ -540,6 +563,7 @@ namespace JjokPin
             }
             // 다시 꾸민 줄(from~to)은 꾸미면서 이미 맞췄다
             Veil(r => (r.Start < from || r.Start >= to) && (whole || r.Start >= wasFrom && r.Start < wasTo || r.Start >= openFrom && r.Start < openTo));
+            bare = false;
             Verify();
         }
 
@@ -631,7 +655,9 @@ namespace JjokPin
                 }
                 if ((style & (MdStyle.Marker | MdStyle.Done)) != 0) mask |= CfmColor;
                 if (Hides(run)) { mask |= CfmHidden; effects |= CfmHidden; }
-                if (mask != 0) SetEffects(run.Start, run.Length, mask, effects, height, face, soft);
+                var ink = soft;
+                if ((style & MdStyle.Check) != 0 && !BoxesOff) { mask |= CfmColor; ink = ColorTranslator.ToWin32(BackColor); }
+                if (mask != 0) SetEffects(run.Start, run.Length, mask, effects, height, face, ink);
                 if (run.Heading > 0)
                 {
                     var heading = format;
@@ -641,21 +667,6 @@ namespace JjokPin
                     SendMessage(Handle, 0x447, IntPtr.Zero, ref heading);
                 }
             }
-        }
-
-        // 체크 칸을 누르면 [ ] ↔ [x]. 눌러서 생긴 글자 사이 커서 자리가 칸 안쪽([ 와 ] 사이)일 때만 바꾼다.
-        // 글자의 화면 좌표를 묻지 않으므로 줄 끝 오른쪽 빈 곳이나 칸 바로 옆을 눌러도 바뀌지 않는다.
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            base.OnMouseUp(e);
-            if (ReadOnly || e.Button != MouseButtons.Left || SelectionLength != 0 || TextLength == 0) return;
-            var caret = SelectionStart;
-            var text = Text;
-            var box = Markdown.CheckboxAt(text, caret);
-            if (box < 0 || caret == box) return;
-            Select(box + 1, 1);
-            SelectedText = text[box + 1] == ' ' ? "x" : " ";
-            Select(caret, 0);
         }
 
         /// <summary>복사하거나 잘라낸다. 잠금 메모에서는 비밀 글로 다룬다.</summary>
@@ -689,6 +700,11 @@ namespace JjokPin
             if ((keyData == (Keys.Control | Keys.C) || keyData == (Keys.Control | Keys.Insert))) { CopyText(false); return true; }
             if ((keyData == (Keys.Control | Keys.X) || keyData == (Keys.Shift | Keys.Delete))) { CopyText(true); return true; }
             if (ReadOnly && (keyData & Keys.KeyCode) == Keys.Enter) return true; // 아래의 SelectedText 는 읽기 전용이어도 글을 바꾼다
+            if (keyData == (Keys.Control | Keys.Enter) && Markdown.CheckboxOn(Text, Selected().Min) >= 0)
+            {
+                Composed(() => Flip(Markdown.CheckboxOn(Text, Selected().Min))); // 커서가 있는 줄의 체크 칸
+                return true;
+            }
             // Shift+Enter 는 윈도우에서 줄바꿈이 아닌 문자(VT)를 넣어 저장할 때 줄이 합쳐진다
             if (keyData == (Keys.Shift | Keys.Enter)) { SelectedText = "\n"; return true; }
             // 목록(-, 1., - [ ]) 줄 끝에서 Enter 를 치면 다음 항목 기호를 넣고, 빈 항목에서 치면 목록을 끝낸다
@@ -714,7 +730,9 @@ namespace JjokPin
         protected override void WndProc(ref Message m)
         {
             if (Secret && (m.Msg == 0x300 || m.Msg == 0x301)) { CopyText(m.Msg == 0x300); return; } // WM_CUT, WM_COPY
-            if (m.Msg == 0x301 && !styling && Veiled && Selected().Min != Selected().Max)
+            if (MouseOnBox(ref m)) return;
+            if (m.Msg == 0xF && boxes.Count > 0) { PaintWithBoxes(ref m); return; }
+            if (m.Msg == 0x301 && !styling && styledText != null && Selected().Min != Selected().Max)
             {
                 // 숨은 기호도 함께 복사되게 잠깐 보였다가 다시 숨긴다. 막 고친 글이면 다시 꾸밀 때 숨긴다
                 if (pending || loose) { Reveal(); base.WndProc(ref m); settle.Start(); return; }
@@ -727,6 +745,7 @@ namespace JjokPin
                     int start = at.Min, end = at.Max;
                     loose = false;
                     if (!Try(() => Veil(r => r.Start < end && r.Start + r.Length > start))) RestyleAll();
+                    bare = false;
                     if (paints) StartPaint();
                     Invalidate();
                 }
@@ -734,12 +753,18 @@ namespace JjokPin
             }
             if (Closed && (Edits(ref m) || Undoes(ref m))) return;
             if (Edits(ref m)) Ready();
-            if (Undoes(ref m)) loose = true; // 살아난 글은 지울 때의 모양(기호가 보이던 모양)으로 돌아온다
+            var undoes = Undoes(ref m);
+            if (undoes) loose = true; // 살아난 글은 지울 때의 모양(기호가 보이던 모양)으로 돌아온다
+            // 띄어 쓰는 키인지. 한글 입력기가 받은 키는 229 로 오고 빈칸의 자리 번호(0x39)는 그대로다
+            if (m.Msg == 0x100) spaced = ((int)m.WParam & 0xFFFF) == 32 || ((int)m.WParam & 0xFFFF) == 229 && ((long)m.LParam >> 16 & 0xFF) == 0x39;
+            else if (m.Msg == 0x102) spaced = ((int)m.WParam & 0xFFFF) == 32;
+            else if (m.Msg == 0x302 || m.Msg == 0x201) spaced = false;
             if (m.Msg == 0x10D) composition.Start();     // WM_IME_STARTCOMPOSITION
             // 조합하던 글자를 다 지우고 이어 치면 시작 신호 없이 이 신호만 올 수 있다. WM_IME_COMPOSITION, GCS_COMPSTR
             else if (m.Msg == 0x10F && ((long)m.LParam & 8) != 0) composition.Start();
             else if (m.Msg == 0x10E) composition.End();  // WM_IME_ENDCOMPOSITION
             base.WndProc(ref m);
+            if (undoes) LetGo();
             // 키, 한글 조합, 마우스 단추, 초점, 선택(EM_SETSEL, EM_EXSETSEL) 뒤에는 고른 곳이 달라졌을 수 있다
             if (m.Msg >= 0x100 && m.Msg <= 0x10F || m.Msg >= 0x201 && m.Msg <= 0x206 || m.Msg == 7 || m.Msg == 0xB1 || m.Msg == 0x437) NoteCaret();
             if (styling) return;

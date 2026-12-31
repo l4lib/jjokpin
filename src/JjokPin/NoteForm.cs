@@ -28,6 +28,8 @@ namespace JjokPin
         readonly ToolTip tips = new ToolTip();
         readonly Timer saveTimer = new Timer { Interval = 1000 };
         readonly Timer zooming = new Timer { Interval = 1500 }; // 글자 크기를 바꾼 뒤 좁은 메모에서도 잠깐 보인다
+        readonly Timer fading = new Timer { Interval = 1500 };  // 투명도를 바꾼 뒤 잠깐 보인다
+        int turned; // Shift+휠이 한 칸(120)이 되기 전까지 구른 만큼. 터치패드는 조금씩 나누어 보낸다
         string heading = ""; // 위쪽 바의 제목
         bool ready, discarded, dirty, swapping;
         Font font;
@@ -83,6 +85,11 @@ namespace JjokPin
                 }
                 const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
                 var room = new Rectangle(left, 0, Math.Max(0, pin.Left - left), header.Height - 1);
+                if (fading.Enabled)
+                {
+                    TextRenderer.DrawText(e.Graphics, "투명도 " + Percent, headerFont, room, pin.Soft, flags);
+                    return;
+                }
                 if (captions == null)
                 {
                     // 제목 · 글자 크기. 좁아서 제목이 거의 안 남으면 제목만 두고, 글자 크기는 바꿀 때 잠깐 보인다
@@ -127,6 +134,7 @@ namespace JjokPin
 
             saveTimer.Tick += (s, e) => Save();
             zooming.Tick += (s, e) => { zooming.Stop(); header.Invalidate(); };
+            fading.Tick += (s, e) => { fading.Stop(); header.Invalidate(); };
             box.TextChanged += (s, e) =>
             {
                 sinceUse.Restart();
@@ -420,6 +428,7 @@ namespace JjokPin
         void StepFont(int by)
         {
             Note.Meta.FontSize = NoteMeta.StepFont(Note.Meta.FontSize, by, app.NormalFont);
+            fading.Stop();
             zooming.Stop();
             zooming.Start();
             ApplyLook();
@@ -428,9 +437,35 @@ namespace JjokPin
 
         void OnWheel(object sender, MouseEventArgs e)
         {
-            if ((ModifierKeys & Keys.Control) == 0 || e.Delta == 0) return;
+            // Ctrl+Shift+휠은 Ctrl+휠과 같다
+            if ((ModifierKeys & Keys.Control) != 0 && e.Delta != 0)
+            {
+                ((HandledMouseEventArgs)e).Handled = true;
+                StepFont(Math.Sign(e.Delta));
+                return;
+            }
+            if ((ModifierKeys & Keys.Shift) == 0) { turned = 0; return; }
             ((HandledMouseEventArgs)e).Handled = true;
-            StepFont(Math.Sign(e.Delta));
+            if (Math.Sign(turned) != Math.Sign(e.Delta)) turned = 0;
+            turned += e.Delta;
+            if (Math.Abs(turned) < 120) return;
+            var by = Math.Sign(turned);
+            turned = 0;
+            SetOpacity(NoteMeta.StepOpacity(Note.Meta.Opacity, by));
+            zooming.Stop();
+            fading.Stop();
+            fading.Start();
+            header.Invalidate();
+        }
+
+        string Percent => Math.Round(Note.Meta.Opacity * 100) + "%";
+
+        void SetOpacity(double value)
+        {
+            if (Note.Meta.Opacity == value) return;
+            Note.Meta.Opacity = value;
+            Opacity = value;
+            Touch();
         }
 
         void BuildMenu()
@@ -450,7 +485,7 @@ namespace JjokPin
             for (var i = 0; i < levels.Length; i++)
             {
                 var value = levels[i] / 100.0;
-                radios[i] = Menus.Item(levels[i] + "%", (s, e) => { Note.Meta.Opacity = value; ApplyLook(); Touch(); });
+                radios[i] = Menus.Item(levels[i] + "%", (s, e) => SetOpacity(value));
                 radios[i].Font = Menus.Small;
                 radios[i].ImageScaling = ToolStripItemImageScaling.None;
                 opacity.DropDownItems.Add(radios[i]);
@@ -483,7 +518,7 @@ namespace JjokPin
             menu.Opening += (s, e) =>
             {
                 colorName.Text = Palette.ColorNames[Note.Meta.Color];
-                percent.Text = Math.Round(Note.Meta.Opacity * 100) + "%";
+                percent.Text = Percent;
                 colors.AccessibleName = "색, " + colorName.Text;
                 opacity.AccessibleName = "투명도, " + percent.Text;
                 top.ShortcutKeyDisplayString = Note.Meta.TopMost ? "✓" : null;
@@ -671,6 +706,7 @@ namespace JjokPin
             discarded = true;
             saveTimer.Dispose();
             zooming.Dispose();
+            fading.Dispose();
             menu.Dispose();
             palette.Dispose();
             edit.Dispose(); // 남겨 두면 Menus 의 목록이 이 메뉴를, 메뉴가 지운 메모의 창을 계속 붙잡는다
