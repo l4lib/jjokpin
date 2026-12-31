@@ -92,6 +92,37 @@ static partial class WindowCheck
         return string.Join(" | ", seen);
     }
 
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct Para
+    {
+        public int cbSize; public uint dwMask; public short wNumbering, wEffects; public int dxStartIndent, dxRightIndent, dxOffset; public short wAlignment, cTabCount;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public int[] rgxTabs;
+        public int dySpaceBefore, dySpaceAfter, dyLineSpacing; public short sStyle; public byte bLineSpacingRule, bOutlineLevel;
+        public short wShadingWeight, wShadingStyle, wNumberingStart, wNumberingStyle, wNumberingTab, wBorderSpace, wBorderWidth, wBorders;
+    }
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref Para lParam);
+
+    // 제목 줄과 그다음 줄: 줄의 자리, 문단 간격, 글자(줄 끝 글자까지) 글꼴
+    static string FirstLines(NoteEditor box)
+    {
+        var text = box.Text;
+        int start = box.SelectionStart, selected = box.SelectionLength, from = 0;
+        var seen = "lines " + Lines(box) + ", zoom " + box.ZoomFactor + ", options " + SendMessage(box.Handle, 0x479, IntPtr.Zero, IntPtr.Zero).ToString("x");
+        for (var line = 0; line < 2 && from < text.Length; line++)
+        {
+            var end = text.IndexOf('\n', from);
+            if (end < 0) end = text.Length - 1;
+            box.Select(from, 0);
+            var p = new Para { rgxTabs = new int[32] };
+            p.cbSize = Marshal.SizeOf(typeof(Para));
+            SendMessage(box.Handle, 0x43D, IntPtr.Zero, ref p); // EM_GETPARAFORMAT
+            seen += "\n         line " + line + ": before " + p.dySpaceBefore + " after " + p.dySpaceAfter + " spacing " + p.dyLineSpacing + " rule " + p.bLineSpacingRule + " | " + LookAt(box, from, end - from + 1);
+            from = end + 1;
+        }
+        box.Select(start, selected);
+        return seen;
+    }
+
     static string Codes(string text) => string.Concat(text.Select(c => c == '\n' ? "\\n" : c == '\r' ? "\\r" : c == '\t' ? "\\t" : c < 127 ? c.ToString() : "\\u" + ((int)c).ToString("x4")));
 
     static void Spaces(string to)
@@ -105,6 +136,8 @@ static partial class WindowCheck
         var places = new[]
         {
             new[] { "first line", "", "XML", "" },
+            new[] { "title above a line", "", "XML", "\n다음" },
+            new[] { "a whole note", "", "XML\nXML\nXML", "" },
             new[] { "second line", "제목\n", "XML", "\n다음" },
             new[] { "after hangul", "제목\n가나 ", "XML", " 다라\n다음" },
             new[] { "touching hangul", "제목\n가나", "XML", "다라\n다음" },
@@ -161,6 +194,7 @@ static partial class WindowCheck
                     if (early != late) Console.WriteLine("INFO before styling it was different: " + early);
                     Console.WriteLine("       " + LookAt(box, place[1].Length, place[2].Length));
                     if (name == "after hangul" || name == "first line") Console.WriteLine("       " + Codes(box.Rtf));
+                    if (way.Key == typed || way.Key == pasted) Console.WriteLine("INFO " + name + ", " + way.Key + ": " + FirstLines(box));
                     form.Save();
                     results.Add(Tuple.Create(name, way.Key, form.Note.Id, place[1].Length, place[2].Length, late));
                     form.Hide();
@@ -214,6 +248,24 @@ static partial class WindowCheck
                 form.BringUp();
                 Pump(320);
                 var now = Widths(box, r.Item4, r.Item5) + " lines " + Lines(box);
+                if (r.Item2 == typed)
+                {
+                    // 다르면 무엇을 하면 같아지는지, 처음 것도 창을 다시 만들면 달라지는지 가린다
+                    Console.WriteLine("INFO opened again, " + r.Item1 + ": " + FirstLines(box));
+                    if (r.Item1 == "second line" || r.Item1 == "title above a line")
+                    {
+                        Console.WriteLine("       " + Codes(box.Rtf));
+                        if (to != null) { Directory.CreateDirectory(to); Shot(form, Path.Combine(to, "opened-again-" + r.Item1.Replace(' ', '-') + ".png")); }
+                        Call(box, "RestyleAll"); Pump(100);
+                        Console.WriteLine("INFO styled once more: " + FirstLines(box));
+                        box.Text = box.Text; Pump(500);
+                        Console.WriteLine("INFO the text put in once more: " + FirstLines(box));
+                        typeof(Control).GetMethod("RecreateHandle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(box, null); Pump(500);
+                        Console.WriteLine("INFO the window made again: " + FirstLines(box));
+                        box.Text = box.Text; Pump(500);
+                        Console.WriteLine("INFO and the text put in again: " + FirstLines(box));
+                    }
+                }
                 Check(r.Item1 + ", " + r.Item2 + ": same after opening again", now == r.Item6, now == r.Item6 ? "" : r.Item6 + " -> " + now + " " + LookAt(box, r.Item4, r.Item5));
                 form.Hide();
             }
