@@ -25,7 +25,6 @@ static partial class WindowCheck
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(ref DevMode mode, int flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(IntPtr mode, int flags);
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int w, int h, int flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int index, ref DevMode mode);
 
     // 다른 프로그램 노릇: 화면을 덮는 보통 창. 0x8001 을 받으면 1 전체 화면, 2 전체 화면이면서 항상 위, 3 최대화, 4 항상 위로 뜨는 작은 창을 잠깐 띄우기(시작 화면, 도구 창처럼), 0 보통 창으로. 0x8002 를 받으면 스스로 맨 앞으로 나온다
@@ -160,27 +159,18 @@ static partial class WindowCheck
                 c.SetTopMost(false);
                 Call(app, "PinAll"); covered("pin all");
                 Call(app, "PinAll"); Call(app, "PinAll"); covered("pin all off and on");
+                // 다른 프로그램을 쓰다가 단축키로 모두 푼다: 푼 메모는 그 창 뒤로 간다
                 order("pinned all again");
+                Call(app, "PinAll"); if (!Wine) Pump(200); // Wine 은 창 관리자가 없는 화면에서 잠시 뒤 메모 하나를 제멋대로 앞으로 올린다
+                order("all let go while the other window was in use");
+                var still = Forms(app).Where(f => f.Visible && (!Before(rival, f.Handle) || ReallyOnTop(f.Handle))).Select(f => f.Note.Id).ToList();
+                Check("all let go while another program was in use: the notes go behind it", GetForegroundWindow() == rival && still.Count == 0, string.Join(" ", still));
+                Call(app, "PinAll"); covered("pin all after that");
+                c.BringUp(); Pump(200); // 고정 단추를 누를 때처럼 메모가 활성이다
                 c.SetTopMost(false);
                 order("let c go");
                 covered("one let go after pin all");
                 order("the other window pressed");
-                if (!Wine && ReallyOnTop(c.Handle))
-                {
-                    // 왜 남았는지 가린다: 같은 부름을 한 번 더, 그다음은 주인 창까지 함께
-                    Console.WriteLine("INFO asked again: " + SetWindowPos(c.Handle, (IntPtr)(-2), 0, 0, 0, 0, 0x213)); order("same call");
-                    Console.WriteLine("INFO asked with the owner: " + SetWindowPos(c.Handle, (IntPtr)(-2), 0, 0, 0, 0, 0x13)); order("with the owner");
-                }
-                foreach (var first in new[] { "nothing", "c brought up", "pin all twice" })
-                {
-                    c.SetTopMost(true);
-                    if (first == "c brought up") { c.BringUp(); Pump(200); }
-                    if (first == "pin all twice") { Call(app, "PinAll"); Call(app, "PinAll"); }
-                    order("c pinned, " + first);
-                    c.SetTopMost(false);
-                    order("let c go, " + first);
-                    covered("let go, " + first);
-                }
                 d.BringUp(); covered("a hidden one shown");
                 a.HideNote(); Pump(200); a.BringUp(); covered("hidden and shown");
                 Call(app, "HideAll"); Pump(200); Call(app, "ShowAll"); covered("all hidden and shown");
@@ -188,6 +178,31 @@ static partial class WindowCheck
                 foreach (var dark in new[] { true, false }) { Call(app, "SetTheme", dark); covered("theme " + (dark ? "dark" : "light")); }
                 typeof(Control).GetMethod("RecreateHandle", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(a, null);
                 covered("window made again");
+                // 진짜 마우스로 끌고 크기를 바꾼다
+                Action<Form, Point, Size> drag = (f, from, by) =>
+                {
+                    f.Activate(); Pump(100);
+                    var was = f.Bounds;
+                    var at = f.PointToScreen(from);
+                    Cursor.Position = at; Pump(50);
+                    // 끄는 동안에는 윈도우가 이 스레드를 붙들고 있으므로 다른 스레드가 마우스를 움직인다
+                    var hand = new Thread(() =>
+                    {
+                        mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(150);
+                        for (var i = 1; i <= 6; i++) { Cursor.Position = new Point(at.X + by.Width * i / 6, at.Y + by.Height * i / 6); Thread.Sleep(40); }
+                        mouse_event(4, 0, 0, 0, IntPtr.Zero);
+                    });
+                    hand.Start();
+                    while (hand.IsAlive) Pump(50);
+                    Pump(200);
+                    Console.WriteLine("INFO dragged " + was + " -> " + f.Bounds);
+                };
+                drag(a, new Point(a.Width / 2, 12), new Size(40, 30)); covered("a pinned note dragged");
+                drag(a, new Point(a.Width - 3, a.Height - 3), new Size(40, 30)); covered("a pinned note resized");
+                // 고정한 메모와 안 한 메모가 섞였을 때, 안 한 메모를 누르고 쓴 뒤
+                var spot = c.PointToScreen(new Point(60, 100));
+                c.BringUp(); Cursor.Position = spot; Pump(50); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); Pump(150);
+                covered("a note without a pin was clicked");
 
                 modal(a, "settings closed", () => settings(f => Pump(100)));
                 modal(a, "settings: another program was used meanwhile", () => settings(f => covered("settings open")));
@@ -254,6 +269,13 @@ static partial class WindowCheck
         else if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == null) { Console.WriteLine("NOTE only on the runner: Win+D, Win+M, the restart of the explorer, another screen size"); return; }
         else
         {
+            // 가상 데스크톱을 하나 만들었다가 닫는다
+            keybd_event(0x11, 0, 0, IntPtr.Zero); win(Keys.D); keybd_event(0x11, 0, 2, IntPtr.Zero);
+            Console.WriteLine("INFO another virtual desktop: " + look());
+            keybd_event(0x11, 0, 0, IntPtr.Zero); win(Keys.F4); keybd_event(0x11, 0, 2, IntPtr.Zero);
+            Console.WriteLine("INFO the virtual desktop closed: " + look());
+            SwitchTo(rival); Pump(500);
+            covered("back from another virtual desktop");
             win(Keys.D); Console.WriteLine("INFO Win+D: " + look());
             win(Keys.D); Console.WriteLine("INFO Win+D again: " + look());
             covered("Win+D twice");

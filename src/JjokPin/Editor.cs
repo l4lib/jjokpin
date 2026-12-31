@@ -169,10 +169,11 @@ namespace JjokPin
 
         protected override void OnHandleCreated(EventArgs e)
         {
-            base.OnHandleCreated(e);
-            // 한글을 칠 때 윈도우가 글꼴을 마음대로 바꾸지 않게 한다 (IMF_AUTOFONT, IMF_DUALFONT 끔)
+            // 윈도우가 글꼴을 마음대로 바꾸지 않게 한다 (IMF_AUTOFONT, IMF_DUALFONT 끔).
+            // base 가 저장된 글을 넣기 전에 꺼야 한다. 켜진 채 들어간 한글에는 한글 문자 집합이 붙어, 새로 쓴 글보다 줄이 높아진다
             var options = (long)SendMessage(Handle, 0x479, IntPtr.Zero, IntPtr.Zero);
             SendMessage(Handle, 0x478, IntPtr.Zero, (IntPtr)(options & ~0x82L));
+            base.OnHandleCreated(e);
             RestyleAll();
         }
 
