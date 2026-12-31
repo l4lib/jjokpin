@@ -32,12 +32,13 @@ static partial class WindowCheck
     [DllImport("imm32.dll")] static extern bool ImmIsIME(IntPtr layout);
 
     // 메모장처럼 CF_UNICODETEXT 하나만 올린다
-    static void NotepadCopy(string text)
+    static void NotepadCopy(Control owner, string text)
     {
-        for (var i = 0; i < 20 && !OpenClipboard(IntPtr.Zero); i++) Thread.Sleep(20);
-        EmptyClipboard();
-        SetClipboardData(13, Marshal.StringToHGlobalUni(text)); // 이 뒤로 메모리는 윈도우 것이다
-        CloseClipboard();
+        var open = false;
+        for (var i = 0; i < 20 && !(open = OpenClipboard(owner.Handle)); i++) Thread.Sleep(20);
+        var put = open && EmptyClipboard() && SetClipboardData(13, Marshal.StringToHGlobalUni(text)) != IntPtr.Zero; // 이 뒤로 메모리는 윈도우 것이다
+        if (open) CloseClipboard();
+        if (!put) Check("copied to the clipboard", false, Codes(text));
     }
 
     static void Press(byte key, bool shift)
@@ -74,7 +75,7 @@ static partial class WindowCheck
         return string.Join(",", starts.Select(i => At(box, i).Y));
     }
 
-    static string LookAt(NoteEditor box, int from, int length)
+    static string LookAt(NoteEditor box, int from, int length, bool lang = true)
     {
         int start = box.SelectionStart, selected = box.SelectionLength;
         var seen = new List<string>();
@@ -84,7 +85,7 @@ static partial class WindowCheck
             var f = new Look { szFaceName = "" };
             f.cbSize = Marshal.SizeOf(typeof(Look));
             SendMessage(box.Handle, 0x43A, (IntPtr)1, ref f); // EM_GETCHARFORMAT, SCF_SELECTION
-            var s = f.szFaceName + " " + f.yHeight / 20.0 + "pt charset " + f.bCharSet + " pitch " + f.bPitchAndFamily + " lang " + (f.lcid & 0xFFFF).ToString("x4") + " weight " + f.wWeight + " bold " + (f.dwEffects & 1) + " spacing " + f.sSpacing + " kerning " + f.wKerning;
+            var s = f.szFaceName + " " + f.yHeight / 20.0 + "pt charset " + f.bCharSet + " pitch " + f.bPitchAndFamily + " weight " + f.wWeight + " bold " + (f.dwEffects & 1) + " spacing " + f.sSpacing + " kerning " + f.wKerning + (lang ? " lang " + (f.lcid & 0xFFFF).ToString("x4") : "");
             if (seen.Count == 0 || seen[seen.Count - 1] != s) seen.Add(s);
         }
         box.Select(start, selected);
@@ -116,9 +117,12 @@ static partial class WindowCheck
             { "typed, english layout", (box, text) => { ActivateKeyboardLayout(english, 0); Pump(50); TypeKeys(text); } },
             { "typed, korean layout", (box, text) => { ActivateKeyboardLayout(korean, 0); Pump(50); TypeKeys(text); } },
             { "typed, hangul key twice", (box, text) => { ActivateKeyboardLayout(korean, 0); Pump(50); Press(0x15, false); Press(0x15, false); TypeKeys(text); } },
-            { "pasted, Ctrl+V", (box, text) => { ActivateKeyboardLayout(english, 0); NotepadCopy(text.Replace("\n", "\r\n")); keybd_event(0x11, 0, 0, IntPtr.Zero); Press((byte)'V', false); keybd_event(0x11, 0, 2, IntPtr.Zero); Pump(60); } },
-            { "pasted, korean layout", (box, text) => { ActivateKeyboardLayout(korean, 0); NotepadCopy(text.Replace("\n", "\r\n")); box.PastePlain(); Pump(60); } },
+            { "pasted, Ctrl+V", (box, text) => { ActivateKeyboardLayout(english, 0); NotepadCopy(box, text.Replace("\n", "\r\n")); keybd_event(0x11, 0, 0, IntPtr.Zero); Press((byte)'V', false); keybd_event(0x11, 0, 2, IntPtr.Zero); Pump(60); } },
+            { "pasted, korean layout", (box, text) => { ActivateKeyboardLayout(korean, 0); NotepadCopy(box, text.Replace("\n", "\r\n")); box.PastePlain(); Pump(60); } },
         };
+        // 이 둘은 꼭 재야 한다. 나머지는 러너에 한글 자판이 없으면 못 잴 수 있으므로 몇 개인지만 센다
+        const string typed = "typed, english layout", pasted = "pasted, Ctrl+V";
+        var skipped = 0;
         var results = new List<Tuple<string, string, string, int, int, string>>(); // 자리, 방법, 메모, 시작, 길이, 잰 값
         using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset))
         using (var app = new TrayApp(store, signal))
@@ -126,7 +130,7 @@ static partial class WindowCheck
             Pump(400);
             foreach (var place in places)
             {
-                string expected = null, name = place[0];
+                string expected = null, font = null, name = place[0]; // 기준은 영문 자판으로 친 것
                 foreach (var way in ways)
                 {
                     app.NewNote();
@@ -140,12 +144,21 @@ static partial class WindowCheck
                     Pump(320);
                     way.Value(box, place[2]);
                     var whole = place[1] + place[2] + place[3];
-                    if (box.Text != whole) { Console.WriteLine("SKIP " + name + ", " + way.Key + ": got " + Codes(box.Text)); form.Hide(); continue; }
+                    if (box.Text != whole)
+                    {
+                        if (way.Key == typed || way.Key == pasted) Check(name + ", " + way.Key + ": the text went in", false, Codes(box.Text));
+                        else { skipped++; Console.WriteLine("SKIP " + name + ", " + way.Key + ": got " + Codes(box.Text)); }
+                        form.Hide();
+                        continue;
+                    }
                     string early = Widths(box, place[1].Length, place[2].Length) + " lines " + Lines(box);
                     Pump(700);
                     string late = Widths(box, place[1].Length, place[2].Length) + " lines " + Lines(box);
-                    if (expected == null) expected = late;
-                    Check(name + ", " + way.Key + ": same widths and lines", late == expected, late + (early == late ? "" : "  before styling " + early));
+                    var look = LookAt(box, place[1].Length, place[2].Length, false);
+                    if (way.Key == typed) { expected = late; font = look; }
+                    Check(name + ", " + way.Key + ": same widths and lines", late == expected, late);
+                    Check(name + ", " + way.Key + ": same font", look == font, look == font ? "" : font + " -> " + look);
+                    if (early != late) Console.WriteLine("INFO before styling it was different: " + early);
                     Console.WriteLine("       " + LookAt(box, place[1].Length, place[2].Length));
                     if (name == "after hangul" || name == "first line") Console.WriteLine("       " + Codes(box.Rtf));
                     form.Save();
@@ -164,7 +177,7 @@ static partial class WindowCheck
                 box.Text = "제목\n\n다음";
                 box.Select(3, 0);
                 Pump(320);
-                NotepadCopy(text);
+                NotepadCopy(box, text);
                 box.PastePlain();
                 Pump(700);
                 Console.WriteLine("INFO pasted " + Codes(text) + " -> " + Codes(box.Text) + " widths " + Widths(box, 3, text.TrimEnd('\r', '\n').Length) + " lines " + Lines(box) + " " + LookAt(box, 3, text.TrimEnd('\r', '\n').Length));
@@ -182,7 +195,7 @@ static partial class WindowCheck
             Pump(320);
             ActivateKeyboardLayout(korean, 0);
             TypeKeys("XML XML\n");
-            NotepadCopy("XML XML\r\n");
+            NotepadCopy(both, "XML XML\r\n");
             both.PastePlain();
             TypeKeys("XML XML");
             Pump(700);
@@ -206,6 +219,7 @@ static partial class WindowCheck
             }
         }
         ActivateKeyboardLayout(english, 0);
+        Console.WriteLine("skipped " + skipped);
         Directory.Delete(dir, true);
     }
 }
