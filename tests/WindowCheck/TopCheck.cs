@@ -27,7 +27,7 @@ static partial class WindowCheck
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(IntPtr mode, int flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int index, ref DevMode mode);
 
-    // 다른 프로그램 노릇: 화면을 덮는 보통 창. 0x8001 을 받으면 1 전체 화면, 2 전체 화면이면서 항상 위, 0 보통 창으로
+    // 다른 프로그램 노릇: 화면을 덮는 보통 창. 0x8001 을 받으면 1 전체 화면, 2 전체 화면이면서 항상 위, 0 보통 창으로. 0x8002 를 받으면 스스로 맨 앞으로 나온다
     sealed class RivalForm : Form
     {
         public RivalForm() { Text = "rival"; StartPosition = FormStartPosition.Manual; Bounds = Usual; BackColor = Color.Black; }
@@ -42,9 +42,13 @@ static partial class WindowCheck
                 Bounds = how == 0 ? Usual : Screen.PrimaryScreen.Bounds;
                 return;
             }
+            if (m.Msg == 0x8002) { BringToFront(); return; }
             base.WndProc(ref m);
         }
     }
+
+    // 항상 위가 아닌데 이 창보다 앞에 보이는 창
+    static bool AnyOrdinaryBefore(IntPtr h) { for (var w = GetWindow(h, 3); w != IntPtr.Zero; w = GetWindow(w, 3)) if (IsWindowVisible(w) && !ReallyOnTop(w)) return true; return false; }
 
     static void Tops()
     {
@@ -80,10 +84,11 @@ static partial class WindowCheck
                     Pump(30);
                     mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero);
                     for (var i = 0; i < 20 && GetForegroundWindow() != rival; i++) Pump(50);
+                    if (Wine) SendMessage(rival, 0x8002, IntPtr.Zero, IntPtr.Zero); // Wine 은 눌러도 앞으로 올리지 않는다
                     Pump(100);
                     var pinned = Forms(app).Where(f => f.Visible && f.Note.Meta.TopMost).ToList();
                     var under = pinned.Where(f => !Before(f.Handle, rival) || GetAncestor(WindowFromPoint(new Point(f.Left + 60, f.Top + 100)), 2) == rival).Select(f => f.Note.Id);
-                    var front = GetForegroundWindow() == rival;
+                    var front = GetForegroundWindow() == rival && !AnyOrdinaryBefore(rival); // 보통 창 가운데 맨 앞
                     var styles = string.Join(" ", pinned.Where(f => !ReallyOnTop(f.Handle)).Select(f => f.Note.Id));
                     var pictures = string.Join(" ", Forms(app).Where(f => Field<GlyphButton>(f, "pin").Active != f.Note.Meta.TopMost).Select(f => f.Note.Id));
                     var free = Forms(app).Where(f => f.Visible && !f.Note.Meta.TopMost && Before(f.Handle, rival)).Select(f => f.Note.Id).ToList();
