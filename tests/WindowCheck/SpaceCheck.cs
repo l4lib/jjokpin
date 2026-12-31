@@ -200,6 +200,41 @@ static partial class WindowCheck
                     form.Hide();
                 }
             }
+            // 한글을 입력기로 친 것과 붙인 것. 러너에 한글 입력기가 없으면 잴 수 없다
+            string hangul = null;
+            foreach (var typing in new[] { false, true })
+            {
+                app.NewNote();
+                var form = Forms(app).Last();
+                form.Location = new Point(60, 60);
+                form.Size = new Size(420, 260);
+                var box = Field<NoteEditor>(form, "box");
+                form.BringUp();
+                Pump(320);
+                const string whole = "가나\n가나\n가나";
+                if (!typing) { NotepadCopy(box, whole.Replace("\n", "\r\n")); box.PastePlain(); }
+                else
+                {
+                    ActivateKeyboardLayout(korean, 0);
+                    Pump(200);
+                    for (var i = 0; i < 2 && box.Text != whole; i++)
+                    {
+                        box.Text = "";
+                        Pump(300);
+                        Press(0x15, false); // 한/영. 처음 상태를 모르므로 안 되면 한 번 더 바꿔 본다
+                        foreach (var c in "rksk\nrksk\nrksk") TypeKeys(c.ToString());
+                        Press((byte)Keys.Right, false);
+                        Pump(300);
+                    }
+                }
+                Pump(900);
+                var now = Lines(box);
+                Console.WriteLine("INFO hangul " + (typing ? "typed" : "pasted") + " " + Codes(box.Text) + ": " + FirstLines(box));
+                if (!typing) hangul = now;
+                else if (box.Text != whole) { skipped++; Console.WriteLine("SKIP hangul typed: got " + Codes(box.Text)); }
+                else Check("hangul typed and pasted: same lines", now == hangul, hangul + " -> " + now);
+                form.Hide();
+            }
             // 붙여야만 넣을 수 있는 글자. 다르게 보이는 것이 맞고, 얼마나 다른지만 적는다
             foreach (var text in new[] { "XML", "XML\r\n", "ＸＭＬ", "X\u00A0M\u00A0L", "X M L", "\uFEFFXML", "X\u200BM\u200BL", "\"XML\"", "“XML”" })
             {
@@ -250,21 +285,9 @@ static partial class WindowCheck
                 var now = Widths(box, r.Item4, r.Item5) + " lines " + Lines(box);
                 if (r.Item2 == typed)
                 {
-                    // 다르면 무엇을 하면 같아지는지, 처음 것도 창을 다시 만들면 달라지는지 가린다
+                    // 다르면 무엇이 다른지 볼 수 있게 적는다
                     Console.WriteLine("INFO opened again, " + r.Item1 + ": " + FirstLines(box));
-                    if (r.Item1 == "second line" || r.Item1 == "title above a line")
-                    {
-                        Console.WriteLine("       " + Codes(box.Rtf));
-                        if (to != null) { Directory.CreateDirectory(to); Shot(form, Path.Combine(to, "opened-again-" + r.Item1.Replace(' ', '-') + ".png")); }
-                        Call(box, "RestyleAll"); Pump(100);
-                        Console.WriteLine("INFO styled once more: " + FirstLines(box));
-                        box.Text = box.Text; Pump(500);
-                        Console.WriteLine("INFO the text put in once more: " + FirstLines(box));
-                        typeof(Control).GetMethod("RecreateHandle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(box, null); Pump(500);
-                        Console.WriteLine("INFO the window made again: " + FirstLines(box));
-                        box.Text = box.Text; Pump(500);
-                        Console.WriteLine("INFO and the text put in again: " + FirstLines(box));
-                    }
+                    if (to != null && r.Item1 == "second line") { Directory.CreateDirectory(to); Shot(form, Path.Combine(to, "opened-again.png")); }
                 }
                 Check(r.Item1 + ", " + r.Item2 + ": same after opening again", now == r.Item6, now == r.Item6 ? "" : r.Item6 + " -> " + now + " " + LookAt(box, r.Item4, r.Item5));
                 form.Hide();

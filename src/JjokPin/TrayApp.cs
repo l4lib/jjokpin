@@ -191,11 +191,13 @@ namespace JjokPin
         {
             if (Gate()) return;
             var on = !AllPinned;
+            var used = on ? IntPtr.Zero : Desktop.OtherInUse();
             var order = Desktop.FrontToBack(Application.OpenForms.Cast<Form>().Where(f => !(f is NoteForm)).Concat(forms));
             foreach (var f in forms) f.SetTopMost(on, true);
             // 고정을 바꾼 창은 맨 앞으로 나오므로 겹친 순서를 되돌린다. 설정이나 암호 창이 떠 있으면 메모를 누를 수 없으니 그 창이 앞이다
             // 노트 목록은 고정한 메모보다 늘 뒤에 있으므로 건드리지 않는다(다른 프로그램 앞으로 나오지 않게)
-            Desktop.Stack(order.Where(f => Desktop.OnTop(f) == on && !(f is ListForm)).OrderBy(f => on && f is NoteForm));
+            // 다른 프로그램을 쓰다가 단축키로 풀었으면 메모는 그 창 뒤로 간다. 앞에 두면 이미 쓰고 있는 창은 눌러도 앞으로 나오지 않아 고정이 안 풀린 것처럼 보인다
+            Desktop.Stack(order.Where(f => Desktop.OnTop(f) == on && !(f is ListForm)).OrderBy(f => on && f is NoteForm), used);
             RefreshStatus();
         }
 

@@ -187,6 +187,10 @@ namespace JjokPin
 
         [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
         [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint how);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr hWnd, out int process);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, int flags);
 
         /// <summary>화면에서 앞에 있는 창부터.</summary>
@@ -203,15 +207,30 @@ namespace JjokPin
 
         public static bool OnTop(Form form) => form is NoteForm note ? note.Note.Meta.TopMost : (GetWindowLong(form.Handle, -20) & 8) != 0; // WS_EX_TOPMOST
 
-        /// <summary>첫 창을 맨 앞에(고정하지 않은 창이면 고정한 창 바로 뒤에) 두고 나머지를 그 뒤에 차례로 놓는다. 크기, 자리, 활성 창은 바꾸지 않는다.</summary>
-        public static void Stack(IEnumerable<Form> frontToBack)
+        /// <summary>지금 쓰고 있는 다른 프로그램의 창(대화 상자면 그 주인 창). 쪽핀 창이거나, 바탕 화면이거나, 항상 위인 창이면 0.</summary>
+        public static IntPtr OtherInUse()
         {
-            Form front = null;
+            var window = GetForegroundWindow();
+            for (var owner = window; owner != IntPtr.Zero; owner = GetWindow(owner, 4)) if (IsWindowVisible(owner)) window = owner; // GW_OWNER
+            if (window == IntPtr.Zero || (GetWindowLong(window, -20) & 8) != 0) return IntPtr.Zero; // 항상 위인 창 뒤에 놓으면 따라서 항상 위가 된다
+            GetWindowThreadProcessId(window, out var process);
+            var name = new System.Text.StringBuilder(16);
+            GetClassName(window, name, name.Capacity);
+            return process == System.Diagnostics.Process.GetCurrentProcess().Id || name.ToString() == "Progman" || name.ToString() == "WorkerW" ? IntPtr.Zero : window;
+        }
+
+        /// <summary>첫 창을 맨 앞에(고정하지 않은 창이면 고정한 창 바로 뒤에, behind 를 주면 그 창 바로 뒤에) 두고 나머지를 그 뒤에 차례로 놓는다. 크기, 자리, 활성 창은 바꾸지 않는다.</summary>
+        public static void Stack(IEnumerable<Form> frontToBack, IntPtr behind = default(IntPtr))
+        {
+            var front = behind;
             foreach (var form in frontToBack.Where(f => f.IsHandleCreated))
             {
+                // 메모는 숨은 주인 창(윈폼이 작업 표시줄에서 빼려고 만든다)보다 뒤로 갈 수 없으므로 그것부터 보낸다
+                var owner = behind == IntPtr.Zero ? IntPtr.Zero : GetWindow(form.Handle, 4);
+                if (owner != IntPtr.Zero && !IsWindowVisible(owner)) SetWindowPos(owner, front, 0, 0, 0, 0, 0x213);
                 // NOSIZE, NOMOVE, NOACTIVATE, NOOWNERZORDER(설정 창의 주인인 메모가 딸려 움직이지 않게)
-                SetWindowPos(form.Handle, front?.Handle ?? (IntPtr)(OnTop(form) ? -1 : 0), 0, 0, 0, 0, 0x213);
-                front = form;
+                SetWindowPos(form.Handle, front != IntPtr.Zero ? front : (IntPtr)(OnTop(form) ? -1 : 0), 0, 0, 0, 0, 0x213);
+                front = form.Handle;
             }
             Messages(h => SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x213)); // 떠 있는 물음 상자는 그대로 맨 앞
         }

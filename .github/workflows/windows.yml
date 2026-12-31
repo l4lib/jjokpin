@@ -18,7 +18,7 @@ defaults:
     shell: pwsh
 
 jobs:
-  # 1.2.0 의 고장(설정 창에서 브라우저를 열면 메모의 고정이 풀림)이 진짜 윈도우에서 다시 나오는지. 나오면 결과에 FAIL 로 적히고, 그래도 이 일은 끝난 것으로 본다
+  # 1.2.2 의 고장(단축키로 푼 메모가 앞에 남음, 다시 연 메모의 제목 아래가 벌어짐)이 진짜 윈도우에서 다시 나오는지. 나오면 결과에 FAIL 로 적히고, 그래도 이 일은 끝난 것으로 본다
   before:
     runs-on: windows-2025
     timeout-minutes: 10
@@ -28,19 +28,19 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with: { dotnet-version: 8.0.x }
-      - name: 1.2.0 코드에 지금 시험을 붙여 빌드
+      - name: 1.2.2 코드에 지금 시험을 붙여 빌드
         run: |
-          git checkout 58abdad1fb10b9e5a77686a8254d6510db25e008 -- src
+          git checkout 568e75710b48ce983825a890211345da00055454 -- src
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build tests/WindowCheck -c Release
           exit $LASTEXITCODE
-      - name: 고정한 메모가 다른 창 위에 남는지 시험
+      - name: 고정과 간격 시험
         run: |
-          ./tools/windows-check.ps1 -Label '1.2.0' -Parts top
+          ./tools/windows-check.ps1 -Label '1.2.2' -Parts top, space
           exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
-        with: { name: windows-1.2.0, path: out, retention-days: 7 }
+        with: { name: windows-1.2.2, path: out, retention-days: 7 }
 
   after:
     runs-on: windows-2025
