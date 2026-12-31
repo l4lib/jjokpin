@@ -30,7 +30,7 @@ namespace JjokPin
         [StructLayout(LayoutKind.Sequential)] struct TextRange { public int Min, Max; public IntPtr Text; }
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref TextRange lParam);
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, ref Point wParam, IntPtr lParam);
-        [DllImport("gdi32.dll")] static extern int GetPixel(IntPtr dc, int x, int y);
+        [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr to, int x, int y, int width, int height, IntPtr from, int fromX, int fromY, int how);
         [DllImport("user32.dll")] static extern bool HideCaret(IntPtr hWnd);
         [DllImport("user32.dll")] static extern bool ShowCaret(IntPtr hWnd);
 
@@ -146,9 +146,9 @@ namespace JjokPin
             if (selected)
             {
                 // 고른 글은 윈도우가 글자색을 바꿔 그리므로 - [ ] 글자가 보인다. 그 자리를 고른 색으로 덮는다
-                int left = Where(b.Lead + shift).X, right = Where(b.Start + shift + 3).X;
-                highlight = Under(screen, left, baseline + 1);
-                using (var fill = new SolidBrush(highlight)) screen.FillRectangle(fill, Rectangle.FromLTRB(left, baseline - (int)(px * 0.95f), Math.Max(right, at.Right), baseline + (int)(px * 0.3f)));
+                var letters = Rectangle.FromLTRB(Where(b.Lead + shift).X, baseline - (int)(px * 0.95f), Where(b.Start + shift + 3).X, baseline + (int)(px * 0.3f));
+                var painted = Under(screen, letters, baseline, ref highlight);
+                using (var fill = new SolidBrush(highlight)) screen.FillRectangle(fill, painted);
             }
             // 다 그린 그림을 한 번에 올려 깜빡이지 않게 한다
             using (var tile = new Bitmap(side, side))
@@ -175,12 +175,42 @@ namespace JjokPin
             drawn.Add(new Drawn { At = at, Start = b.Start + shift });
         }
 
-        // 윈도우가 고른 글 밑에 칠한 색. 늘 SystemColors.Highlight 인 것은 아니다
-        static Color Under(Graphics screen, int x, int y)
+        // 윈도우가 고른 글 밑에 칠한 색과 칠한 자리. 색은 늘 SystemColors.Highlight 인 것은 아니다.
+        // 그 자리를 벗어나 칠하면, 고른 것을 풀 때 윈도우가 제 자리만 다시 그려 벗어난 줄이 화면에 남는다
+        Rectangle Under(Graphics screen, Rectangle letters, int baseline, ref Color highlight)
         {
-            var dc = screen.GetHdc();
-            try { var rgb = GetPixel(dc, x, y); return rgb == -1 ? SystemColors.Highlight : ColorTranslator.FromWin32(rgb); }
-            finally { screen.ReleaseHdc(dc); }
+            letters.Intersect(ClientRectangle);
+            if (letters.Width <= 0 || letters.Height <= 0) return Rectangle.Empty;
+            using (var seen = new Bitmap(letters.Width, letters.Height))
+            {
+                using (var g = Graphics.FromImage(seen))
+                {
+                    IntPtr to = g.GetHdc(), from = screen.GetHdc();
+                    try { BitBlt(to, 0, 0, letters.Width, letters.Height, from, letters.X, letters.Y, 0xCC0020); } // SRCCOPY
+                    finally { screen.ReleaseHdc(from); g.ReleaseHdc(to); }
+                }
+                var count = new Dictionary<int, int>();
+                var back = BackColor.ToArgb();
+                for (var y = 0; y < seen.Height; y++)
+                    for (var x = 0; x < seen.Width; x++)
+                    {
+                        var c = seen.GetPixel(x, y).ToArgb();
+                        int n;
+                        if (c != back) { count.TryGetValue(c, out n); count[c] = n + 1; }
+                    }
+                if (count.Count == 0) return Rectangle.Empty;
+                var most = count.OrderByDescending(c => c.Value).First().Key;
+                highlight = Color.FromArgb(most);
+                Func<int, bool> row = y => Enumerable.Range(0, seen.Width).Any(x => seen.GetPixel(x, y).ToArgb() == most);
+                Func<int, bool> column = x => Enumerable.Range(0, seen.Height).Any(y => seen.GetPixel(x, y).ToArgb() == most);
+                // 글자 밑줄 자리에서 위아래로 이어진 만큼만. 떨어진 것은 옆 줄의 고른 색이다
+                int top = Math.Max(0, Math.Min(seen.Height - 1, baseline - 1 - letters.Y)), bottom = top, left = 0, right = seen.Width;
+                while (top > 0 && row(top - 1)) top--;
+                while (bottom < seen.Height && row(bottom)) bottom++;
+                while (left < right && !column(left)) left++;
+                while (right > left && !column(right - 1)) right--;
+                return Rectangle.FromLTRB(letters.X + left, letters.Y + top, letters.X + right, letters.Y + bottom);
+            }
         }
 
         // ── 고른 글의 체크 칸 글자를 잠깐 보이게 ──

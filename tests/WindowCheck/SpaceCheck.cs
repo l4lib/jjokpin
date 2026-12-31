@@ -355,7 +355,8 @@ static partial class WindowCheck
                 }
                 form.Hide();
             }
-            KeepsWindow(app, Forms(app).Single(f => f.Note.Id == results.First(r => r.Item1 == "second line").Item3));
+            // 친 메모는 바로 위에서 창을 억지로 다시 만들어 41 로 벌어져 있다. 그대로인 붙인 메모로 본다
+            KeepsWindow(app, Forms(app).Single(f => f.Note.Id == results.First(r => r.Item1 == "second line" && r.Item2 == pasted).Item3));
         }
         ActivateKeyboardLayout(english, 0);
         Console.WriteLine("skipped " + skipped);
