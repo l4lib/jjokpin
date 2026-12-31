@@ -126,6 +126,53 @@ static partial class WindowCheck
 
     static string Codes(string text) => string.Concat(text.Select(c => c == '\n' ? "\\n" : c == '\r' ? "\\r" : c == '\t' ? "\\t" : c < 127 ? c.ToString() : "\\u" + ((int)c).ToString("x4")));
 
+    // 쓰는 사람이 할 수 있는 일과 윈도우가 알리는 일 뒤에도 글 상자의 창이 처음 그대로인지
+    static void KeepsWindow(TrayApp app, NoteForm form)
+    {
+        var box = Field<NoteEditor>(form, "box");
+        var settings = Field<Settings>(app, "settings");
+        form.BringUp();
+        Pump(400);
+        IntPtr handle = box.Handle, owner = form.Handle;
+        var lines = Lines(box);
+        Action<string, Action> keeps = (name, act) =>
+        {
+            act();
+            Pump(350);
+            Check(name + ": the text box keeps its window", box.IsHandleCreated && box.Handle == handle && form.Handle == owner, handle + " -> " + (box.IsHandleCreated ? box.Handle.ToString() : "none"));
+        };
+        keeps("pinned", () => form.SetTopMost(true));
+        keeps("let go", () => form.SetTopMost(false));
+        keeps("all pinned", () => Call(app, "PinAll"));
+        keeps("all let go", () => Call(app, "PinAll"));
+        foreach (var o in new[] { 0.4, 1.0 }) keeps("opacity " + o, () => { form.Note.Meta.Opacity = o; form.ApplyLook(); });
+        keeps("colour", () => { form.Note.Meta.Color = (form.Note.Meta.Color + 1) % 5; form.ApplyLook(); });
+        keeps("theme dark", () => Call(app, "SetTheme", true));
+        keeps("theme light", () => Call(app, "SetTheme", false));
+        var family = settings.FontFamily;
+        keeps("another font in the settings", () => { settings.FontFamily = "Arial"; form.ApplyLook(); });
+        keeps("the font put back", () => { settings.FontFamily = family; form.ApplyLook(); });
+        var size = form.Note.Meta.FontSize;
+        keeps("bigger letters", () => { form.Note.Meta.FontSize = size + 4; form.ApplyLook(); });
+        keeps("letters put back", () => { form.Note.Meta.FontSize = size; form.ApplyLook(); });
+        keeps("resized", () => form.Size = new Size(form.Width + 60, form.Height - 40));
+        keeps("hidden and shown", () => { form.HideNote(); Pump(200); form.BringUp(); });
+        keeps("all hidden and shown", () => { Call(app, "HideAll"); Pump(200); Call(app, "ShowAll"); });
+        keeps("read-only and back", () => { box.ReadOnly = true; box.ReadOnly = false; });
+        foreach (var f in Forms(app)) if (f != form) f.HideNote(); // 겹쳐 있으면 아래에서 누르는 것이 다른 메모로 간다
+        form.BringUp();
+        Pump(200);
+        keeps("note locked", () => Asked(First, () => Menu(form, "이 메모 잠그기")));
+        Check("the note is locked", form.Note.Sealed);
+        keeps("note opened with the password", () => Asked(Enter, () => Click(Middle(Field<Control>(form, "locked")))));
+        Check("the note is open", !form.Note.Sealed);
+        keeps("locked by Windows, then opened", () => { app.LockNow(); Pump(300); Asked(Enter, () => Click(Middle(Field<Control>(form, "locked")))); });
+        // 윈도우가 테마, 색, 설정, 글꼴, 화면이 바뀌었다고 알릴 때
+        foreach (var m in new[] { Tuple.Create("theme", 0x31A), Tuple.Create("system colours", 0x15), Tuple.Create("settings", 0x1A), Tuple.Create("fonts", 0x1D), Tuple.Create("display", 0x7E) })
+            keeps("Windows says changed: " + m.Item1, () => { SendMessage(form.Handle, m.Item2, IntPtr.Zero, IntPtr.Zero); SendMessage(box.Handle, m.Item2, IntPtr.Zero, IntPtr.Zero); });
+        Check("after all that: the lines are where they were", Lines(box) == lines, lines + " -> " + Lines(box));
+    }
+
     static void Spaces(string to)
     {
         var dir = Path.Combine(Path.GetTempPath(), "jjokpin-space-" + Guid.NewGuid().ToString("N"));
@@ -294,8 +341,12 @@ static partial class WindowCheck
                 if (r.Item2 == typed)
                 {
                     // 글 상자의 창을 다시 만든 뒤. 윈폼이 서식이 든 글(RTF)로 옮겨 담아 진짜 윈도우에서는 제목 아래가 41 로 벌어진다(1.2.2 도 같다).
-                    // 쪽핀은 글 상자를 만든 뒤에 창을 다시 만들게 하는 값을 바꾸지 않으므로 실패로 세지 않고 적기만 한다
+                    // 쪽핀에서는 생기지 않는 일이라(아래 KeepsWindow 와 모든 시험의 WatchBoxes 가 지킨다) 실패로 세지 않고 적기만 한다
+                    var before = remade;
+                    remaking = true;
                     typeof(Control).GetMethod("RecreateHandle", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(box, null);
+                    remaking = false;
+                    Check(r.Item1 + ": a window made again is noticed", remade == before + 1, (remade - before).ToString());
                     Pump(700);
                     var options = (long)SendMessage(box.Handle, 0x479, IntPtr.Zero, IntPtr.Zero); // EM_GETLANGOPTIONS
                     Check(r.Item1 + ": automatic fonts stay off", (options & 0x82) == 0, options.ToString("x"));
@@ -304,6 +355,7 @@ static partial class WindowCheck
                 }
                 form.Hide();
             }
+            KeepsWindow(app, Forms(app).Single(f => f.Note.Id == results.First(r => r.Item1 == "second line").Item3));
         }
         ActivateKeyboardLayout(english, 0);
         Console.WriteLine("skipped " + skipped);

@@ -86,7 +86,24 @@ static partial class WindowCheck
         GetWindowThreadProcessId(front, out var process);
         return (process == Process.GetCurrentProcess().Id ? "ours " : "another program ") + kind + " '" + title + "', focus " + (Form.ActiveForm?.ActiveControl?.GetType().Name ?? "-");
     }
-    static void Pump(int ms) { for (var w = Stopwatch.StartNew(); w.ElapsedMilliseconds < ms; Thread.Sleep(5)) Application.DoEvents(); }
+    static void Pump(int ms) { for (var w = Stopwatch.StartNew(); w.ElapsedMilliseconds < ms; Thread.Sleep(5)) { Application.DoEvents(); WatchBoxes(); } }
+
+    // 모든 시험에서: 메모의 글 상자 창은 한 번만 만들어져야 한다. 다시 만들어지면 진짜 윈도우에서 제목 아래가 벌어진다(SpaceCheck). 시험이 일부러 다시 만들 때만 remaking 을 켠다
+    static bool remaking;
+    static int remade;
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NoteEditor, object> watched = new System.Runtime.CompilerServices.ConditionalWeakTable<NoteEditor, object>();
+    static void WatchBoxes()
+    {
+        for (var i = Application.OpenForms.Count - 1; i >= 0; i--)
+        {
+            if (i >= Application.OpenForms.Count || !(Application.OpenForms[i] is NoteForm form) || form.InvokeRequired) continue;
+            var box = Field<NoteEditor>(form, "box");
+            if (!box.IsHandleCreated || watched.TryGetValue(box, out _)) continue;
+            watched.Add(box, "");
+            box.HandleCreated += Remade;
+        }
+    }
+    static void Remade(object box, EventArgs e) { remade++; if (!remaking) Check("the text box window of a note is made only once", false, Environment.StackTrace); }
     static T Field<T>(object of, string name) => (T)of.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(of);
     static List<NoteForm> Forms(TrayApp app) => Field<List<NoteForm>>(app, "forms");
 
