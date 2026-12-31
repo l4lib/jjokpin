@@ -22,6 +22,8 @@ namespace JjokPin
         readonly List<Drawn> drawn = new List<Drawn>(); // 지금 화면에 그려져 있는 네모
         bool bare;   // 고른 글의 체크 칸 글자를 보이게 해 두었다(복사한 서식에 바탕색 글자가 남지 않게)
         bool spaced; // 지금 누른 키가 띄어 쓰는 키다
+        bool flipping; // 체크 칸의 한 글자만 바꾸는 중이다. 고른 글을 보이게 하면 모든 칸을 다시 꾸미게 되어 칸이 많을 때 느리다
+        int editLength; // 마지막으로 고친 것을 알았을 때의 글 길이
         int madeAt = -1, madeLength; // 저절로 만든 체크 칸을 되돌리면 커서를 둘 자리와 그때의 글 길이
         Rectangle pressed; // 누르고 있는 네모
         /// <summary>네모를 그리지 못해 [ ] 글자를 그대로 보이기로 했다(시험에서 본다).</summary>
@@ -80,7 +82,9 @@ namespace JjokPin
             Point first = Point.Empty, last = new Point(client.Right - 1, client.Bottom - 1);
             int from = (int)SendMessage(Handle, 0xD7, IntPtr.Zero, ref first), to = (int)SendMessage(Handle, 0xD7, IntPtr.Zero, ref last); // EM_CHARFROMPOS
             // 아직 다시 꾸미지 않은 글이면 고친 곳 앞은 그대로, 뒤는 늘어난 만큼 옮겨 그린다. 고친 곳에 걸친 칸은 곧 다시 꾸민다
-            int same = Math.Min(head, caretHead), after = styledText.Length - Math.Min(tail, caretTail), moved = TextLength - styledText.Length;
+            // 방금 고친 것을 아직 듣지 못했으면 커서 자리도 고친 곳으로 본다. 들은 뒤의 커서는 다른 줄을 고르러 간 것일 수 있다
+            var heard = pending && TextLength == editLength;
+            int same = heard ? head : Math.Min(head, caretHead), after = styledText.Length - (heard ? tail : Math.Min(tail, caretTail)), moved = TextLength - styledText.Length;
             var whole = !pending && moved == 0;
             var at = Selected();
             float px;
@@ -94,7 +98,7 @@ namespace JjokPin
                     if (shift == int.MinValue || b.Start + shift + 3 < from || b.Lead + shift > to || !Holds(b.Start + shift, b.On)) continue;
                     var place = Where(b.Start + shift);
                     if (baseline == null) baseline = Baseline(b.Start + shift, place, px);
-                    DrawBox(g, b, shift, place, place.Y + baseline.Value, px, Focused && at.Min < b.Start + shift + 3 && at.Max > b.Lead + shift);
+                    DrawBox(g, b, shift, place, place.Y + baseline.Value, px, Focused ? at : new Range());
                 }
             }
         }
@@ -138,15 +142,18 @@ namespace JjokPin
             return (int)Math.Round(px * family.GetCellAscent(bodyFont.Style) / family.GetEmHeight(bodyFont.Style));
         }
 
-        void DrawBox(Graphics screen, Box b, int shift, Point place, int baseline, float px, bool selected)
+        void DrawBox(Graphics screen, Box b, int shift, Point place, int baseline, float px, Range picked)
         {
+            // 일부만 골랐으면 네모는 보통 색으로 그린다
+            int lead = b.Lead + shift, open = b.Start + shift;
+            var selected = picked.Min <= open && picked.Max >= open + 3;
             var side = Math.Max(9, (int)Math.Round(px * 0.88f));
             var at = new Rectangle(place.X, baseline - (int)Math.Round(px * 0.36f + side / 2f), side, side);
             var highlight = SystemColors.Highlight;
-            if (selected)
+            if (picked.Min < open + 3 && picked.Max > lead)
             {
                 // 고른 글은 윈도우가 글자색을 바꿔 그리므로 - [ ] 글자가 보인다. 그 자리를 고른 색으로 덮는다
-                var letters = Rectangle.FromLTRB(Where(b.Lead + shift).X, baseline - (int)(px * 0.95f), Where(b.Start + shift + 3).X, baseline + (int)(px * 0.3f));
+                var letters = Rectangle.FromLTRB(Where(Math.Max(lead, picked.Min)).X, baseline - (int)(px * 0.95f), Where(Math.Min(open + 3, picked.Max)).X, baseline + (int)(px * 0.3f));
                 var painted = Under(screen, letters, baseline, ref highlight);
                 using (var fill = new SolidBrush(highlight)) screen.FillRectangle(fill, painted);
             }
@@ -190,13 +197,13 @@ namespace JjokPin
                     finally { screen.ReleaseHdc(from); g.ReleaseHdc(to); }
                 }
                 var count = new Dictionary<int, int>();
-                var back = BackColor.ToArgb();
+                int back = BackColor.ToArgb(), box = Soft().ToArgb(); // 앞서 그린 네모의 색도 뺀다
                 for (var y = 0; y < seen.Height; y++)
                     for (var x = 0; x < seen.Width; x++)
                     {
                         var c = seen.GetPixel(x, y).ToArgb();
                         int n;
-                        if (c != back) { count.TryGetValue(c, out n); count[c] = n + 1; }
+                        if (c != back && c != box) { count.TryGetValue(c, out n); count[c] = n + 1; }
                     }
                 if (count.Count == 0) return Rectangle.Empty;
                 var most = count.OrderByDescending(c => c.Value).First().Key;
@@ -304,7 +311,9 @@ namespace JjokPin
             try
             {
                 Select(start + 1, 1);
-                SelectedText = text[start + 1] == ' ' ? "x" : " ";
+                flipping = true;
+                try { SelectedText = text[start + 1] == ' ' ? "x" : " "; }
+                finally { flipping = false; }
                 Select(at.Min, Math.Min(at.Max, text.Length) - at.Min);
                 Restyle();
             }

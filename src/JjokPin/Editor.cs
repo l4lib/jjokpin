@@ -232,7 +232,7 @@ namespace JjokPin
                 var start = Math.Min(at.Min, text.Length);
                 return text.Substring(start, Math.Min(at.Max, text.Length) - start);
             }
-            set { if (Closed) return; Ready(); base.SelectedText = value; }
+            set { if (Closed) return; spaced = false; Ready(); base.SelectedText = value; } // 메뉴로 붙인 글은 친 글이 아니다
         }
 
         protected override void OnTextChanged(EventArgs e)
@@ -244,6 +244,7 @@ namespace JjokPin
             Touched(); // 고친 뒤의 커서
             editHead = caretHead;
             editTail = caretTail;
+            editLength = TextLength;
             base.OnTextChanged(e);
             if (TextLength == 0) { if (titleFont != null && !composition.Active) Try(() => Quietly(() => SelectionFont = titleFont)); lines = 0; styledText = null; openFrom = openTo = -1; /* 지운 비밀 글을 들고 있지 않는다 */ return; }
             // 줄 수가 바뀔 때만 다시 꾸민다(한글 조합 중에 선택을 건드리면 입력이 끊긴다)
@@ -458,7 +459,7 @@ namespace JjokPin
         // 글을 바꾸기 직전
         void Ready()
         {
-            if (styling || ReadOnly || composition.Active) return;
+            if (styling || flipping || ReadOnly || composition.Active) return;
             Follow(false); // 누른 뒤 잠깐 기다리던 줄이면 바로 보인다
             Reveal();
             Ink();
@@ -758,7 +759,7 @@ namespace JjokPin
             // 띄어 쓰는 키인지. 한글 입력기가 받은 키는 229 로 오고 빈칸의 자리 번호(0x39)는 그대로다
             if (m.Msg == 0x100) spaced = ((int)m.WParam & 0xFFFF) == 32 || ((int)m.WParam & 0xFFFF) == 229 && ((long)m.LParam >> 16 & 0xFF) == 0x39;
             else if (m.Msg == 0x102) spaced = ((int)m.WParam & 0xFFFF) == 32;
-            else if (m.Msg == 0x302 || m.Msg == 0x201) spaced = false;
+            else if (m.Msg == 0x302 || m.Msg == 0x201 || m.Msg == 0x204 || undoes) spaced = false;
             if (m.Msg == 0x10D) composition.Start();     // WM_IME_STARTCOMPOSITION
             // 조합하던 글자를 다 지우고 이어 치면 시작 신호 없이 이 신호만 올 수 있다. WM_IME_COMPOSITION, GCS_COMPSTR
             else if (m.Msg == 0x10F && ((long)m.LParam & 8) != 0) composition.Start();

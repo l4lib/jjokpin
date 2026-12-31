@@ -52,7 +52,7 @@ static partial class WindowCheck
             looked++;
             Func<double, double, Color> dot = (x, y) => seen.GetPixel(at.X + (int)(at.Width * x), at.Y + (int)(at.Height * y));
             var on = text[d.Item2 + 1] != ' ';
-            var picked = box.Focused && to > from && from < d.Item2 + 3 && to > text.LastIndexOf('\n', d.Item2) + 1;
+            var picked = box.Focused && from <= d.Item2 && to >= d.Item2 + 3; // 일부만 골랐으면 보통 색
             var ink = picked ? SystemColors.HighlightText : soft;
             var back = picked ? seen.GetPixel(at.Right - 1, at.Top) : box.BackColor; // 고른 색은 윈도우가 정하므로 둥근 모서리 바깥에서 읽는다
             var edge = !Near(dot(0, .5), back) || !Near(seen.GetPixel(at.X + 1, at.Y + at.Height / 2), back);
@@ -318,6 +318,60 @@ static partial class WindowCheck
                 Clean("line at " + line + " let go", box, to);
             }
 
+            // 체크 칸의 일부만 골라도 네모가 보인다
+            foreach (var part in new[] { new Point(4, 1), new Point(4, 3), new Point(3, 2), new Point(7, 1), new Point(8, 5), new Point(17, 2), new Point(20, 3) })
+            {
+                put(Text);
+                box.Select(part.X, part.Y);
+                Pump(320);
+                Looks("part of a box selected " + part.X + "+" + part.Y, box);
+                if (to != null && part.X == 17) using (var seen = Seen(box)) seen.Save(Path.Combine(to, "selected-part.png"));
+                box.Select(0, 0);
+                Clean("part of a box let go " + part.X + "+" + part.Y, box, to);
+            }
+
+            // 친 바로 뒤에 다른 줄을 골라도 그 사이의 네모가 그대로 있다
+            put(Text);
+            var all = BoxRects(box).Count;
+            foreach (var far in new[] { new Point(Text.IndexOf("글 가운데"), 3), new Point(0, 2) })
+            {
+                put(Text);
+                box.Select(far.X == 0 ? Text.IndexOf("안쪽") : Text.IndexOf("우유"), 0);
+                Press((byte)'Q', false);
+                box.Select(far.X == 0 ? 0 : far.X + 1, far.Y);
+                box.Refresh();
+                Check("typed, then letters elsewhere selected (" + far.X + "): the boxes stay", BoxRects(box).Count == all && box.Text.Contains("q"), BoxRects(box).Count + " of " + all);
+                Looks("typed, then letters elsewhere selected (" + far.X + ")", box);
+            }
+
+            // 띄어 쓴 바로 뒤에 메뉴로 붙인 [] 는 글자로 남는다. Alt+백스페이스로 되돌린 것도 다시 바뀌지 않는다
+            put("가 ");
+            box.Select(2, 0);
+            Press((byte)'\r', false);
+            Press(32, false);
+            Pump(50);
+            box.Text = "가\n";
+            box.Select(2, 0);
+            Clipboard.SetText("[] ");
+            box.PastePlain();
+            Pump(320);
+            Check("pasted from the menu right after a space: letters stay", box.Text == "가\n[] ", Codes(box.Text));
+            put("가\n");
+            box.Select(2, 0);
+            brackets(); Press(32, false); Pump(60);
+            var made = box.Text;
+            Hold(Keys.Menu, () => Press(8, false));
+            Pump(400);
+            if (Wine && box.Text == made) Console.WriteLine("SKIP Alt+Backspace: Wine does not undo with it");
+            else Check("Alt+Backspace gives back what was typed, and it stays", made == "가\n- [ ] " && box.Text == "가\n[] ", Codes(made) + " -> " + Codes(box.Text));
+
+            // 칸이 많아도 하나를 누르는 데 오래 걸리지 않는다
+            put(string.Join("\n", Enumerable.Range(0, 300).Select(i => "- [ ] " + i)));
+            var watchTap = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < 6; i++) Call(box, "Flip", Drawn(box)[3].Item2);
+            Console.WriteLine("INFO 300 boxes: one change takes " + watchTap.ElapsedMilliseconds / 6 + " ms");
+            Clean("300 boxes, changed six times", box, to);
+
             // 자르기: 자른 글이 그대로 클립보드에 있고, 그 자리에 붙이면 처음 글이 된다
             foreach (var range in new[] { new Point(3, 14), new Point(4, 13), new Point(4, 12), new Point(0, Text.Length) })
             {
@@ -331,6 +385,9 @@ static partial class WindowCheck
                 var number = GetClipboardSequenceNumber();
                 box.Select(range.X, range.Y);
                 var picked = box.SelectionStart + "+" + box.SelectionLength;
+                Hold(Keys.ControlKey, () => Press((byte)'C', false));
+                Console.WriteLine("INFO " + name + ", the note, copied: " + Codes(Clipboard.GetText()));
+                Clipboard.SetText("before");
                 Hold(Keys.ControlKey, () => Press((byte)'X', false));
                 var clip = Clipboard.GetText();
                 var left = box.Text;
