@@ -25,9 +25,10 @@ static partial class WindowCheck
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(ref DevMode mode, int flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(IntPtr mode, int flags);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int w, int h, int flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int index, ref DevMode mode);
 
-    // 다른 프로그램 노릇: 화면을 덮는 보통 창. 0x8001 을 받으면 1 전체 화면, 2 전체 화면이면서 항상 위, 0 보통 창으로. 0x8002 를 받으면 스스로 맨 앞으로 나온다
+    // 다른 프로그램 노릇: 화면을 덮는 보통 창. 0x8001 을 받으면 1 전체 화면, 2 전체 화면이면서 항상 위, 3 최대화, 4 항상 위로 뜨는 작은 창을 잠깐 띄우기(시작 화면, 도구 창처럼), 0 보통 창으로. 0x8002 를 받으면 스스로 맨 앞으로 나온다
     sealed class RivalForm : Form
     {
         public RivalForm() { Text = "rival"; StartPosition = FormStartPosition.Manual; Bounds = Usual; BackColor = Color.Black; }
@@ -37,6 +38,17 @@ static partial class WindowCheck
             if (m.Msg == 0x8001)
             {
                 var how = (int)m.WParam;
+                if (how == 4)
+                {
+                    var small = new Form { Text = "rival popup", FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(300, 300, 200, 100), ShowInTaskbar = false, TopMost = true };
+                    small.Show(this);
+                    var close = new System.Windows.Forms.Timer { Interval = 400 };
+                    close.Tick += (s, e) => { close.Dispose(); small.Close(); };
+                    close.Start();
+                    return;
+                }
+                WindowState = how == 3 ? FormWindowState.Maximized : FormWindowState.Normal;
+                if (how == 3) return;
                 FormBorderStyle = how == 0 ? FormBorderStyle.Sizable : FormBorderStyle.None;
                 TopMost = how == 2;
                 Bounds = how == 0 ? Usual : Screen.PrimaryScreen.Bounds;
@@ -120,6 +132,20 @@ static partial class WindowCheck
                     }
                 };
 
+                // 앞에서부터: 메모와 다른 창. * 는 윈도우의 항상 위 표시, (*) 는 메모의 숨은 주인 창에 붙은 표시
+                Action<string> order = name =>
+                {
+                    var found = new List<string>();
+                    for (var w = GetWindow(rival, 0); w != IntPtr.Zero; w = GetWindow(w, 2))
+                    {
+                        var f = Forms(app).FirstOrDefault(n => n.Handle == w);
+                        if (f == null && w != rival) continue;
+                        var owner = GetWindow(w, 4);
+                        found.Add((f == null ? "rival" : f.Note.Id) + (ReallyOnTop(w) ? "*" : "") + (owner != IntPtr.Zero && ReallyOnTop(owner) ? "(*)" : ""));
+                    }
+                    Console.WriteLine("INFO order, " + name + ": " + string.Join(" ", found));
+                };
+
                 covered("started with pinned notes");
                 a.BringUp(); covered("a pinned note brought up");
                 c.BringUp(); covered("a note without a pin was in front");
@@ -134,7 +160,27 @@ static partial class WindowCheck
                 c.SetTopMost(false);
                 Call(app, "PinAll"); covered("pin all");
                 Call(app, "PinAll"); Call(app, "PinAll"); covered("pin all off and on");
-                c.SetTopMost(false); covered("one let go after pin all");
+                order("pinned all again");
+                c.SetTopMost(false);
+                order("let c go");
+                covered("one let go after pin all");
+                order("the other window pressed");
+                if (!Wine && ReallyOnTop(c.Handle))
+                {
+                    // 왜 남았는지 가린다: 같은 부름을 한 번 더, 그다음은 주인 창까지 함께
+                    Console.WriteLine("INFO asked again: " + SetWindowPos(c.Handle, (IntPtr)(-2), 0, 0, 0, 0, 0x213)); order("same call");
+                    Console.WriteLine("INFO asked with the owner: " + SetWindowPos(c.Handle, (IntPtr)(-2), 0, 0, 0, 0, 0x13)); order("with the owner");
+                }
+                foreach (var first in new[] { "nothing", "c brought up", "pin all twice" })
+                {
+                    c.SetTopMost(true);
+                    if (first == "c brought up") { c.BringUp(); Pump(200); }
+                    if (first == "pin all twice") { Call(app, "PinAll"); Call(app, "PinAll"); }
+                    order("c pinned, " + first);
+                    c.SetTopMost(false);
+                    order("let c go, " + first);
+                    covered("let go, " + first);
+                }
                 d.BringUp(); covered("a hidden one shown");
                 a.HideNote(); Pump(200); a.BringUp(); covered("hidden and shown");
                 Call(app, "HideAll"); Pump(200); Call(app, "ShowAll"); covered("all hidden and shown");
@@ -174,15 +220,17 @@ static partial class WindowCheck
                 covered("app locked and opened");
 
                 // 다른 프로그램이 전체 화면이 됐다 돌아온다
-                foreach (var how in new[] { 1, 2 })
+                foreach (var how in new[] { 1, 2, 3, 4 })
                 {
                     SendMessage(rival, 0x8001, (IntPtr)how, IntPtr.Zero);
                     Pump(700);
                     if (how == 1) covered("another program is full screen");
+                    else if (how == 3) covered("another program is maximized");
+                    else if (how == 4) covered("another program showed a popup on top");
                     else Console.WriteLine("INFO another program is full screen and topmost: notes above it " + string.Join(" ", Forms(app).Where(f => f.Visible && Before(f.Handle, rival)).Select(f => f.Note.Id)));
                     SendMessage(rival, 0x8001, IntPtr.Zero, IntPtr.Zero);
                     Pump(500);
-                    covered("back from full screen " + how);
+                    covered((how < 3 ? "back from full screen " : "back to usual ") + how);
                 }
                 Shell(app, covered, rival);
                 foreach (var f in Forms(app)) f.Save();
@@ -203,6 +251,7 @@ static partial class WindowCheck
         Action<Keys> win = key => { keybd_event(0x5B, 0, 1, IntPtr.Zero); Pump(30); keybd_event((byte)key, 0, 0, IntPtr.Zero); keybd_event((byte)key, 0, 2, IntPtr.Zero); Pump(30); keybd_event(0x5B, 0, 3, IntPtr.Zero); Pump(1200); };
         Func<string> look = () => "notes on screen " + string.Join(" ", Forms(app).Where(f => IsWindowVisible(f.Handle) && f.WindowState != FormWindowState.Minimized && GetAncestor(WindowFromPoint(new Point(f.Left + 60, f.Top + 100)), 2) == f.Handle).Select(f => f.Note.Id)) + ", minimized " + string.Join(" ", Forms(app).Where(f => f.WindowState == FormWindowState.Minimized).Select(f => f.Note.Id));
         if (Wine) { Console.WriteLine("NOTE Wine: Win+D, Win+M and the restart of the explorer are not checked"); }
+        else if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == null) { Console.WriteLine("NOTE only on the runner: Win+D, Win+M, the restart of the explorer, another screen size"); return; }
         else
         {
             win(Keys.D); Console.WriteLine("INFO Win+D: " + look());
@@ -237,7 +286,7 @@ static partial class WindowCheck
         var changed = ChangeDisplaySettings(ref mode, 0);
         Pump(1500);
         Console.WriteLine("INFO screen " + width + "x" + height + " -> " + Screen.PrimaryScreen.Bounds.Width + "x" + Screen.PrimaryScreen.Bounds.Height + ", answer " + changed);
-        covered("screen size changed");
+        covered(changed == 0 ? "screen size changed" : "screen size asked to change, refused");
         ChangeDisplaySettings(IntPtr.Zero, 0);
         Pump(1500);
         covered("screen size back");
