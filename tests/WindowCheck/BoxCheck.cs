@@ -99,6 +99,30 @@ static partial class WindowCheck
         Pump(60);
     }
 
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+
+    // 쪽핀이 손대지 않은 윈도우 글 상자는 같은 글을 잘랐을 때 클립보드에 무엇을 두는지 적는다. 다르면 쪽핀 탓, 같으면 윈도우의 동작이다
+    static void CutProbe(string name, string text, Point range)
+    {
+        using (var form = new Form { Text = "bare", StartPosition = FormStartPosition.Manual, Location = new Point(500, 60) })
+        using (var bare = new RichTextBox { Dock = DockStyle.Fill })
+        {
+            form.Controls.Add(bare);
+            form.Show();
+            form.Activate();
+            foreach (var cut in new[] { false, true })
+            {
+                bare.Text = text;
+                bare.Focus();
+                Clipboard.SetText("before");
+                bare.Select(range.X, range.Y);
+                Pump(30);
+                if (cut) bare.Cut(); else bare.Copy();
+                Console.WriteLine("INFO " + name + (cut ? ", cut: " : ", copied: ") + Codes(Clipboard.GetText()) + ", selected text " + (cut ? "" : Codes(bare.SelectedText)) + ", left " + Codes(bare.Text));
+            }
+        }
+    }
+
     static void Hold(Keys key, Action act)
     {
         keybd_event((byte)key, 0, 0, IntPtr.Zero);
@@ -274,10 +298,58 @@ static partial class WindowCheck
                 box.Select(0, 0);
                 Clean("copied" + (typedJustNow ? " right after typing" : ""), box, to);
             }
+            // 고른 줄에서 네모 밑에 칠한 높이가, 윈도우가 그 옆 빈칸에 칠한 높이와 같은지. 더 칠하면 고른 것을 풀 때 줄이 남는다
+            put(Text);
+            foreach (var line in new[] { 4, 17 })
+            {
+                box.Select(line, 12);
+                HideCaret(box.Handle);
+                Pump(320);
+                using (var seen = Seen(box))
+                {
+                    Func<int, Point> where = i => (Point)typeof(NoteEditor).GetMethod("Where", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(box, new object[] { i }); // 윈폼의 GetPositionFromCharIndex 는 Wine 에서 틀린다
+                    int under = where(line).X + 1, beside = where(line + 5).X + 1, top = where(line).Y;
+                    var picked = seen.GetPixel(beside, top + 8);
+                    Func<int, string> rows = x => { var on = Enumerable.Range(Math.Max(0, top - 10), 45).Where(y => y < seen.Height && seen.GetPixel(x, y) == picked).ToList(); return on.Count == 0 ? "none" : on.First() + "~" + on.Last(); };
+                    if (to != null) seen.Save(Path.Combine(to, "selected-line-" + line + ".png"));
+                    Check("line at " + line + " selected: as high under the box as beside it", rows(under) == rows(beside) && !Near(picked, box.BackColor), rows(under) + " / " + rows(beside));
+                }
+                box.Select(line, 0);
+                Clean("line at " + line + " let go", box, to);
+            }
+
+            // 자르기: 자른 글이 그대로 클립보드에 있고, 그 자리에 붙이면 처음 글이 된다
+            foreach (var range in new[] { new Point(3, 14), new Point(4, 13), new Point(4, 12), new Point(0, Text.Length) })
+            {
+                var part = Text.Substring(range.X, range.Y);
+                var name = "cut " + range.X + "+" + range.Y;
+                put(Text);
+                CutProbe(name + ", a bare RichTextBox", Text, range);
+                form.BringUp();
+                box.Focus();
+                Clipboard.SetText("before");
+                var number = GetClipboardSequenceNumber();
+                box.Select(range.X, range.Y);
+                var picked = box.SelectionStart + "+" + box.SelectionLength;
+                Hold(Keys.ControlKey, () => Press((byte)'X', false));
+                var clip = Clipboard.GetText();
+                var left = box.Text;
+                Pump(300);
+                var later = Wine ? clip : Clipboard.GetText(); // Wine 의 글 상자는(쪽핀 것이 아니어도) 클립보드의 글을 한 번만 내준다
+                Check(name + ": the letters are gone and on the clipboard", left == Text.Remove(range.X, range.Y) && clip.Replace("\r\n", "\n") == part,
+                    "clipboard " + Codes(clip) + (later == clip ? "" : ", later " + Codes(later)) + ", changed " + (GetClipboardSequenceNumber() - number) + " times, selected " + picked + ", text " + Codes(left));
+                put(Text);
+                box.Select(range.X, range.Y);
+                Hold(Keys.ControlKey, () => Press((byte)'X', false));
+                Pump(320);
+                Hold(Keys.ControlKey, () => Press((byte)'V', false));
+                Pump(320);
+                Check(name + " and pasted back: the same text", box.Text == Text, Codes(box.Text));
+            }
             put(Text);
             box.Select(3, 14);
             Hold(Keys.ControlKey, () => Press((byte)'X', false));
-            Check("cut and undo: text is back", Clipboard.GetText().Replace("\r\n", "\n") == Text.Substring(3, 14) && box.Text == Text.Remove(3, 14), Codes(box.Text));
+            Check("cut and undo: cut", box.Text == Text.Remove(3, 14), Codes(box.Text));
             Hold(Keys.ControlKey, () => Press((byte)'Z', false));
             Pump(400);
             box.Select(0, 0);
