@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -290,6 +291,14 @@ static partial class WindowCheck
                     if (to != null && r.Item1 == "second line") { Directory.CreateDirectory(to); Shot(form, Path.Combine(to, "opened-again.png")); }
                 }
                 Check(r.Item1 + ", " + r.Item2 + ": same after opening again", now == r.Item6, now == r.Item6 ? "" : r.Item6 + " -> " + now + " " + LookAt(box, r.Item4, r.Item5));
+                if (r.Item2 == typed)
+                {
+                    // 글 상자의 창을 다시 만들어도(윈폼이 드물게 한다) 그대로인지
+                    typeof(Control).GetMethod("RecreateHandle", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(box, null);
+                    Pump(700);
+                    now = Widths(box, r.Item4, r.Item5) + " lines " + Lines(box);
+                    Check(r.Item1 + ": same after the box window is made again", now == r.Item6, now == r.Item6 ? "" : r.Item6 + " -> " + now + " " + LookAt(box, r.Item4, r.Item5));
+                }
                 form.Hide();
             }
         }
