@@ -176,7 +176,9 @@ static partial class WindowCheck
                 Call(app, "HideAll"); Pump(200); Call(app, "ShowAll"); covered("all hidden and shown");
                 foreach (var o in new[] { 0.9, 1.0, 0.4, 1.0 }) { a.Note.Meta.Opacity = o; a.ApplyLook(); covered("opacity " + o); }
                 foreach (var dark in new[] { true, false }) { Call(app, "SetTheme", dark); covered("theme " + (dark ? "dark" : "light")); }
+                remaking = true;
                 typeof(Control).GetMethod("RecreateHandle", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(a, null);
+                remaking = false;
                 covered("window made again");
                 // 진짜 마우스로 끌고 크기를 바꾼다
                 Action<Form, Point, Size> drag = (f, from, by) =>
