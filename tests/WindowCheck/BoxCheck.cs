@@ -20,10 +20,13 @@ static partial class WindowCheck
     [DllImport("imm32.dll")] static extern bool ImmReleaseContext(IntPtr hWnd, IntPtr context);
     [DllImport("imm32.dll", CharSet = CharSet.Unicode)] static extern bool ImmSetCompositionStringW(IntPtr context, int index, string text, int length, IntPtr reading, int readingLength);
 
-    static List<Rectangle> BoxRects(NoteEditor box)
+    static List<Rectangle> BoxRects(NoteEditor box) => Drawn(box).Select(d => d.Item1).ToList();
+
+    // 그렸다고 적어 둔 네모의 자리와 [ 의 자리
+    static List<Tuple<Rectangle, int>> Drawn(NoteEditor box)
     {
         var drawn = (System.Collections.IEnumerable)typeof(NoteEditor).GetField("drawn", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(box);
-        return drawn.Cast<object>().Select(d => (Rectangle)d.GetType().GetField("At").GetValue(d)).ToList();
+        return drawn.Cast<object>().Select(d => Tuple.Create((Rectangle)d.GetType().GetField("At").GetValue(d), (int)d.GetType().GetField("Start").GetValue(d))).ToList();
     }
 
     static Bitmap Seen(Control c)
@@ -31,6 +34,39 @@ static partial class WindowCheck
         var shot = new Bitmap(c.ClientSize.Width, c.ClientSize.Height);
         using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(c.PointToScreen(Point.Empty), Point.Empty, shot.Size);
         return shot;
+    }
+
+    static bool Near(Color a, Color b) => Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B) <= 12;
+
+    // 화면의 점을 읽어, 글에서 켠 칸은 채운 네모에 체크 표시로, 끈 칸은 빈 네모로 보이는지. 틀린 것을 적어 돌려준다
+    static string Wrong(NoteEditor box, Bitmap seen)
+    {
+        var text = box.Text;
+        int from = box.SelectionStart, to = from + box.SelectionLength, looked = 0;
+        var soft = (Color)typeof(NoteEditor).GetMethod("Soft", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(box, null);
+        var bad = new List<string>();
+        foreach (var d in Drawn(box))
+        {
+            var at = d.Item1;
+            if (!new Rectangle(Point.Empty, seen.Size).Contains(at)) continue; // 화면 끝에 걸친 네모
+            looked++;
+            Func<double, double, Color> dot = (x, y) => seen.GetPixel(at.X + (int)(at.Width * x), at.Y + (int)(at.Height * y));
+            var on = text[d.Item2 + 1] != ' ';
+            var picked = box.Focused && to > from && from < d.Item2 + 3 && to > text.LastIndexOf('\n', d.Item2) + 1;
+            var ink = picked ? SystemColors.HighlightText : soft;
+            var back = picked ? seen.GetPixel(at.Right - 1, at.Top) : box.BackColor; // 고른 색은 윈도우가 정하므로 둥근 모서리 바깥에서 읽는다
+            var edge = !Near(dot(0, .5), back) || !Near(seen.GetPixel(at.X + 1, at.Y + at.Height / 2), back);
+            var right = on ? Near(dot(.3, .25), ink) && !Near(dot(.43, .69), ink) : edge && Near(dot(.5, .5), back) && Near(dot(.3, .3), back) && Near(dot(.43, .69), back);
+            if (!right || Near(ink, back)) bad.Add((on ? "on" : "off") + (picked ? " selected" : "") + " at " + at + ": edge " + edge + ", " + dot(.3, .25) + " " + dot(.5, .5) + " " + dot(.43, .69) + ", back " + back + " ink " + ink);
+        }
+        return looked == 0 ? "no box to look at" : string.Join(" | ", bad);
+    }
+
+    static void Looks(string name, NoteEditor box)
+    {
+        HideCaret(box.Handle);
+        Pump(60);
+        using (var now = Seen(box)) { var wrong = Wrong(box, now); Check(name + ": boxes on the screen match the text", wrong == "", wrong); }
     }
 
     // 지금 화면이, 모두 새로 그린 화면과 같은지. 다르면 덜 지워졌거나 덜 그려진 것이다
@@ -47,6 +83,7 @@ static partial class WindowCheck
                 var bad = 0;
                 for (var x = 0; x < now.Width; x++) for (var y = 0; y < now.Height; y++) if (now.GetPixel(x, y) != fresh.GetPixel(x, y)) bad++;
                 Check(name + ": the screen is as if drawn anew", bad == 0, bad + " pixels");
+                if (box.FindForm().Opacity == 1) { var wrong = Wrong(box, now); Check(name + ": boxes on the screen match the text", wrong == "", wrong); } // 비치면 뒤 화면과 섞인 색이 된다
                 if (bad > 0 && to != null) { now.Save(Path.Combine(to, "bad-" + name.Replace(' ', '-') + "-now.png")); fresh.Save(Path.Combine(to, "bad-" + name.Replace(' ', '-') + "-fresh.png")); }
             }
         }
@@ -108,6 +145,7 @@ static partial class WindowCheck
                     SendMessage(box.Handle, 0xB1, IntPtr.Zero, (IntPtr)(-1));
                     Pump(320);
                     save(form, "boxes-" + name + "-selected");
+                    Looks("boxes " + name + " selected", box);
                     box.Select(0, 0);
                     Pump(320);
                     Clean("boxes " + name + " selected and let go", box, to);
@@ -127,6 +165,7 @@ static partial class WindowCheck
                 Tap(box, p);
                 var on = box.Text == Text.Replace("- [ ] 우유", "- [x] 우유");
                 var kept = box.SelectionStart == Text.Length && box.SelectionLength == 0;
+                Looks("tapped on at " + (p.X - first.X) + "," + (p.Y - first.Y), box);
                 Tap(box, p);
                 Check("tap in the box at " + (p.X - first.X) + "," + (p.Y - first.Y) + ": on and off, caret stays", on && kept && box.Text == Text && box.SelectionStart == Text.Length, on + " " + kept + " " + Codes(box.Text.Substring(4, 10)));
             }
@@ -304,6 +343,7 @@ static partial class WindowCheck
             stop = true;
             eye.Join();
             Console.WriteLine("INFO typing on the box line: looked " + looks + " times, box gone " + gone + " times");
+            Check("typing on the box line: the box is seen", looks > 0 && gone < looks, gone + " of " + looks);
 
             // Shift+휠: 투명도
             put(lines);
