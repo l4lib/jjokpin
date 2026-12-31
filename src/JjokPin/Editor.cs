@@ -169,12 +169,19 @@ namespace JjokPin
 
         protected override void OnHandleCreated(EventArgs e)
         {
-            // 윈도우가 글꼴을 마음대로 바꾸지 않게 한다 (IMF_AUTOFONT, IMF_DUALFONT 끔).
-            // base 가 저장된 글을 넣기 전에 꺼야 한다. 켜진 채 들어간 한글에는 한글 문자 집합이 붙어, 새로 쓴 글보다 줄이 높아진다
+            // base 가 저장된 글을 넣는다. 자동 글꼴이 켜진 채 들어간 한글에는 한글 문자 집합이 붙어 줄이 높아지므로 그 전에 끄고,
+            // 진짜 윈도우에서는 base 가 끝나면 다시 켜져 있으므로 한 번 더 끈다
+            AutoFontOff();
+            base.OnHandleCreated(e);
+            AutoFontOff();
+            RestyleAll();
+        }
+
+        // 윈도우가 글꼴을 마음대로 바꾸지 않게 한다 (IMF_AUTOFONT, IMF_DUALFONT 끔)
+        void AutoFontOff()
+        {
             var options = (long)SendMessage(Handle, 0x479, IntPtr.Zero, IntPtr.Zero);
             SendMessage(Handle, 0x478, IntPtr.Zero, (IntPtr)(options & ~0x82L));
-            base.OnHandleCreated(e);
-            RestyleAll();
         }
 
         // 글을 통째로 바꾸면 꾸밈이 모두 사라진다. 앞뒤가 같은 글이어도 전부 다시 꾸민다

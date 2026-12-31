@@ -296,6 +296,8 @@ static partial class WindowCheck
                     // 글 상자의 창을 다시 만들어도(윈폼이 드물게 한다) 그대로인지
                     typeof(Control).GetMethod("RecreateHandle", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(box, null);
                     Pump(700);
+                    var options = (long)SendMessage(box.Handle, 0x479, IntPtr.Zero, IntPtr.Zero); // EM_GETLANGOPTIONS
+                    Check(r.Item1 + ": automatic fonts stay off", (options & 0x82) == 0, options.ToString("x"));
                     now = Widths(box, r.Item4, r.Item5) + " lines " + Lines(box);
                     Check(r.Item1 + ": same after the box window is made again", now == r.Item6, now == r.Item6 ? "" : r.Item6 + " -> " + now + " " + LookAt(box, r.Item4, r.Item5));
                 }
